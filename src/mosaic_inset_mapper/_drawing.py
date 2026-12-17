@@ -3,7 +3,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from mosaic_inset_mapper._geometry import Fit, Result, warp_to_subset
+from mosaic_inset_mapper._geometry import Fit, warp_to_subset
+from mosaic_inset_mapper._result import Result
 from mosaic_inset_mapper.config import DisplayConfig, LocateConfig
 
 STATUS_COLOR = {
@@ -19,9 +20,9 @@ TOP_EDGE_COLOR = (255, 255, 0)
 def draw_overlay(mosaic: np.ndarray, result: Result) -> np.ndarray:
     """Mosaic with the outline; the subset's top edge is cyan. Bare if not found."""
     canvas = cv2.cvtColor(mosaic, cv2.COLOR_GRAY2BGR)
-    if result.status == "not_found" or result.best is None:
+    if result.corners is None:
         return canvas
-    corners = np.round(result.best.corners).astype(np.int32)
+    corners = np.round(result.corners).astype(np.int32)
     width = max(2, round(max(mosaic.shape) / 800))
     cv2.polylines(canvas, [corners], True, STATUS_COLOR[result.status], width)
     top_left, top_right = (tuple(int(v) for v in c) for c in corners[:2])
@@ -72,10 +73,18 @@ def draw_check(
     result: Result,
     config: LocateConfig | None = None,
 ) -> np.ndarray:
-    """Subset (left) beside the best candidate's mosaic patch (right)."""
-    assert result.best is not None
+    """Subset (left) beside the matching mosaic patch (right).
+
+    Shows the best rejected candidate if the result is "not_found", and raises
+    `ValueError` if there is none.
+    """
+    shown = result
+    if result.status == "not_found":
+        if not result.other_candidates:
+            raise ValueError("the result has no candidate to draw")
+        shown = result.other_candidates[0]
     display = (config or LocateConfig()).display
-    fit = result.best.best
+    fit = Fit(shown.transform, np.empty((0, 2)))
     patch = warp_to_subset(mosaic, fit, subset.shape[::-1], 1.0)
     left, left_note = stretch_contrast(subset, display)
     right, right_note = stretch_contrast(patch, display)
