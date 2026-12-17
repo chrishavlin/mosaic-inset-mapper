@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import math
+
+import cv2
+import numpy as np
+
+from mosaic_inset_mapper._geometry import Fit, distinct
+from mosaic_inset_mapper._preprocess import content_mask, normalize, resize_by
+from mosaic_inset_mapper.config import (
+    MAX_CANDIDATES,
+    MIN_FIT_MATCHES,
+    RANSAC_ITERS,
+    RANSAC_TOL,
+    RATIO_TEST,
+    SCALE_STEP,
+    SIFT_TILE,
+    SIFT_TILE_OVERLAP,
+)
+
+
+def detect(normalized: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """SIFT positions and RootSIFT descriptors, tile by tile to bound memory."""
+    image = np.clip(normalized * 32 + 128, 0, 255).astype(np.uint8)
+    sift = cv2.SIFT_create(contrastThreshold=0.02)
+    height, width = image.shape
+    positions, descriptors = [], []
+    for top in range(0, height, SIFT_TILE):
+        for left in range(0, width, SIFT_TILE):
+            y0, x0 = max(0, top - SIFT_TILE_OVERLAP), max(0, left - SIFT_TILE_OVERLAP)
+            y1 = top + SIFT_TILE + SIFT_TILE_OVERLAP
+            x1 = left + SIFT_TILE + SIFT_TILE_OVERLAP
+            window = (slice(y0, y1), slice(x0, x1))
+            keypoints, found = sift.detectAndCompute(image[window], mask[window])
+            if not keypoints:
+                continue
+            xy = np.array([k.pt for k in keypoints], np.float32) + (x0, y0)
+            owned = (
+                (xy[:, 0] >= left)
+                & (xy[:, 0] < left + SIFT_TILE)
+                & (xy[:, 1] >= top)
+                & (xy[:, 1] < top + SIFT_TILE)
+            )
+            positions.append(xy[owned])
+            descriptors.append(found[owned])
+    if not positions:
+        return np.empty((0, 2), np.float32), np.empty((0, 128), np.float32)
+    desc = np.concatenate(descriptors)
+    desc = np.sqrt(desc / np.maximum(desc.sum(axis=1, keepdims=True), 1e-6))
+    return np.concatenate(positions).astype(np.float32), desc.astype(np.float32)
+
+
+def subset_factors(scale_range: tuple[float, float]) -> list[float]:
+    """Reduced subset sizes covering the scale range, never enlarging."""
+    low, high = (min(1.0, s) for s in scale_range)
+    steps = max(1, math.ceil(math.log(high / low) / math.log(SCALE_STEP)))
+    return sorted({float(f) for f in np.geomspace(high, low, steps + 1)}, reverse=True)
+
+
+def match_features(
+    subset: np.ndarray, mosaic: np.ndarray, scale_range: tuple[float, float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Putative matches as paired (subset, mosaic) pixel positions."""
+    empty = np.empty((0, 2), np.float32)
+    mosaic_mask = content_mask(mosaic)
+    mosaic_xy, mosaic_desc = detect(normalize(mosaic, mosaic_mask), mosaic_mask)
+    if len(mosaic_xy) < 2:
+        return empty, empty
+    cv2.setRNGSeed(0)
+    matcher = cv2.FlannBasedMatcher({"algorithm": 1, "trees": 4}, {"checks": 128})
+    matcher.add([mosaic_desc])
+    matcher.train()
+
+    sources, targets = [empty], [empty]
+    for factor in subset_factors(scale_range):
+        small = resize_by(subset, factor)
+        small_mask = content_mask(small)
+        xy, desc = detect(normalize(small, small_mask), small_mask)
+        if not len(xy):
+            continue
+        ratio = np.array(subset.shape[::-1]) / np.array(small.shape[::-1])
+        for near, far in matcher.knnMatch(desc, k=2):
+            if near.distance < RATIO_TEST * far.distance:
+                sources.append(((xy[near.queryIdx] + 0.5) * ratio - 0.5)[None])
+                targets.append(mosaic_xy[near.trainIdx][None])
+    return (
+        np.concatenate(sources).astype(np.float32),
+        np.concatenate(targets).astype(np.float32),
+    )
+
+
+def fit_candidates(
+    source: np.ndarray, target: np.ndarray, scale_range: tuple[float, float]
+) -> list[Fit]:
+    """Peel off up to MAX_CANDIDATES similarity fits, strongest first."""
+    fits: list[Fit] = []
+    cv2.setRNGSeed(0)
+    for _ in range(4 * MAX_CANDIDATES):
+        if len(fits) == MAX_CANDIDATES or len(source) < MIN_FIT_MATCHES:
+            break
+        transform, inliers = cv2.estimateAffinePartial2D(
+            source,
+            target,
+            method=cv2.RANSAC,
+            ransacReprojThreshold=RANSAC_TOL,
+            maxIters=RANSAC_ITERS,
+            confidence=0.9999,
+        )
+        if transform is None:
+            break
+        used = inliers.ravel().astype(bool)
+        if used.sum() < MIN_FIT_MATCHES:
+            break
+        fit = Fit(transform, source[used])
+        if scale_range[0] <= fit.scale <= scale_range[1]:
+            fit.points = distinct(fit.points, RANSAC_TOL / fit.scale)
+            fits.append(fit)
+        source, target = source[~used], target[~used]
+    return sorted(fits, key=lambda f: -len(f.points))
