@@ -18,7 +18,7 @@ TOP_EDGE_COLOR = (255, 255, 0)
 
 
 def draw_overlay(mosaic: np.ndarray, result: Result) -> np.ndarray:
-    """Mosaic with the outline; the subset's top edge is cyan. Bare if not found."""
+    """BGR mosaic with the outline; the top edge is cyan. Bare if not found."""
     canvas = cv2.cvtColor(mosaic, cv2.COLOR_GRAY2BGR)
     if result.corners is None:
         return canvas
@@ -73,7 +73,7 @@ def draw_check(
     result: Result,
     config: LocateConfig | None = None,
 ) -> np.ndarray:
-    """Subset (left) beside the matching mosaic patch (right).
+    """BGR image of the subset (left) beside the matching mosaic patch (right).
 
     Shows the best rejected candidate if the result is "not_found", and raises
     `ValueError` if there is none.

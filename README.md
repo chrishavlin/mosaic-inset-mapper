@@ -4,7 +4,7 @@ Find where a subset image sits inside a larger mosaic of the same modality. The
 subset can be rotated and at a different scale, and the mosaic can have seams,
 uneven tile brightness and small tile misalignments.
 
-This is alpha software: the API and the output format may still change.
+**This is alpha software: the API and the output format may still change.**
 
 ## Install
 
@@ -15,34 +15,169 @@ GitHub:
 pip install git+https://github.com/chrishavlin/mosaic-inset-mapper
 ```
 
-## Usage
+## Python
 
-From Python, pass the images as 8-bit grayscale arrays:
+### Locate a subset
+
+```python
+from pathlib import Path
+
+from mosaic_inset_mapper import load_gray, locate
+
+subset = load_gray(Path("subset.png"))
+mosaic = load_gray(Path("mosaic.png"))
+result = locate(subset, mosaic)
+
+print(result.status)  # "matched", "review" or "not_found"
+if result.status != "not_found":
+    print(result.corners)  # 4x2 array, mosaic pixels
+    print(result.scale)  # mosaic pixels per subset pixel
+    print(result.rotation_deg)  # clockwise
+    print(result.transform)  # 2x3 array, subset pixels to mosaic pixels
+    print(result.scores)
+```
+
+`locate` takes 2D `uint8` arrays. `load_gray` reads any image format OpenCV
+reads as such an array. If you already have an array, convert it with
+`to_gray8`, which reads color as RGB unless you pass `bgr=True`:
 
 ```python
 import cv2
-from mosaic_inset_mapper import locate
 
-subset = cv2.imread("subset.png", cv2.IMREAD_GRAYSCALE)
-mosaic = cv2.imread("mosaic.png", cv2.IMREAD_GRAYSCALE)
-result = locate(subset, mosaic)
-print(result.status)
-if result.corners is not None:
-    print(result.corners)
+from mosaic_inset_mapper import to_gray8
+
+bgr_image = cv2.imread("subset.png", cv2.IMREAD_COLOR)  # OpenCV uses BGR
+subset = to_gray8(bgr_image, bgr=True)
+
+rgb_image = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB)  # most other libraries
+subset = to_gray8(rgb_image)
 ```
 
-Or from the command line, which also writes the files shown below:
+Arrays that are not 8-bit are stretched to 8 bits between two percentiles.
+
+### The result
+
+- `status`: `matched`, `review` (plausible, check it by eye) or `not_found`.
+- `corners`: the subset's top-left, top-right, bottom-right and bottom-left
+  corners, in mosaic pixels.
+- `scale`: mosaic pixels per subset pixel.
+- `rotation_deg`: clockwise rotation of the subset in the mosaic, in (-180, 180].
+- `transform`: 2x3 matrix taking subset pixels to mosaic pixels.
+- `scores`: `features` (distinct matched features), `spread` (fraction of the
+  subset they cover, on a coarse grid), `blocks` (fraction of image blocks that
+  agree), `median_block_corr`, `usable_blocks` and `margin` (features relative to
+  the strongest rival location).
+- `tile_shifts`: offsets of the other fits merged into this location, from
+  misaligned mosaic tiles.
+- `other_candidates`: other possible locations, best first, each with the fields
+  above except `status`.
+
+Coordinates are (x, y) with integer values at pixel centers, so the subset's outer
+corner is at (-0.5, -0.5).
+
+When `status` is `not_found`, `corners`, `scale`, `rotation_deg`, `transform`,
+`scores` and `tile_shifts` are all `None`. Rejected locations are in
+`other_candidates`, the best one first. It is empty if there were none.
+
+### Change settings
+
+Narrow the scale range if you know roughly what the scale is. The default is 0.1
+to 1.5 mosaic pixels per subset pixel:
+
+```python
+result = locate(subset, mosaic, scale_range=(0.4, 0.6))
+```
+
+Other settings go in a `LocateConfig`, built from nested dicts, a TOML file
+(`LocateConfig.from_toml`) or the config classes:
+
+```python
+from mosaic_inset_mapper import LocateConfig
+
+config = LocateConfig.from_dict({"matching": {"ratio_test": 0.8}})
+result = locate(subset, mosaic, config=config)
+```
+
+See the
+[configuration reference](https://github.com/chrishavlin/mosaic-inset-mapper/blob/main/docs/configuration.md)
+for every setting.
+
+### Check a match by eye
+
+`draw_overlay` draws the subset's outline on the mosaic, and `draw_check` puts the
+subset beside the matching mosaic patch. Both return BGR arrays:
+
+```python
+import cv2
+
+from mosaic_inset_mapper import draw_check, draw_overlay
+
+cv2.imwrite("overlay.png", draw_overlay(mosaic, result))
+if result.status != "not_found" or result.other_candidates:
+    cv2.imwrite("check.png", draw_check(subset, mosaic, result, config))
+```
+
+For a `not_found` result, `draw_check` shows the best rejected candidate, and
+raises `ValueError` if there is none.
+
+### Save the result
+
+`result.to_dict()` gives rounded, JSON-ready values:
+
+```python
+import json
+
+print(json.dumps(result.to_dict(), indent=2))
+```
+
+## Command line
 
 ```shell
 mosaic-inset-mapper SUBSET MOSAIC --out-dir out/sample
 ```
 
-The command accepts any image format OpenCV reads, and converts it to 8-bit grayscale.
-Pure black (0) areas of the mosaic are treated as empty.
+This writes `result.json`, `overlay.png` and, if there is a candidate to show,
+`check.png` to the output folder, which must not be a folder holding an input
+image.
 
-By default the search covers scales from 0.1 to 1.5 mosaic pixels per subset pixel.
-Use `--scale-range MIN MAX` to change that, for example `--scale-range 0.4 0.6`, or
-pass `scale_range=(0.4, 0.6)` to `locate`.
+To narrow the scale range:
+
+```shell
+mosaic-inset-mapper SUBSET MOSAIC --out-dir out/sample --scale-range 0.4 0.6
+```
+
+To change other settings, use a TOML file, `--set` (repeatable, with TOML values),
+or both. `--set` and `--scale-range` override the file:
+
+```shell
+mosaic-inset-mapper SUBSET MOSAIC --out-dir out/sample \
+    --config settings.toml --set matching.ratio_test=0.8
+```
+
+`--dump-config` prints the settings in effect as TOML and exits, which is a good
+way to start a settings file:
+
+```shell
+mosaic-inset-mapper --dump-config > settings.toml
+```
+
+### Reproduce a run
+
+`result.json` records the input paths under `inputs` and every setting under
+`config`. `--config` reads TOML, so convert the recorded settings first:
+
+```shell
+python -c '
+import json, sys
+from mosaic_inset_mapper import LocateConfig
+report = json.load(open(sys.argv[1]))
+print(LocateConfig.from_dict(report["config"]).to_toml(), end="")
+' out/sample/result.json > settings.toml
+
+mosaic-inset-mapper SUBSET MOSAIC --out-dir out/again --config settings.toml
+```
+
+Results can still differ between versions of this package, OpenCV or NumPy.
 
 ## Example
 
@@ -51,7 +186,9 @@ a scale of 0.45:
 
 | Subset | Mosaic |
 | --- | --- |
-| <img src="docs/example/subset.png" alt="Subset image" width="380"> | <img src="docs/example/mosaic.png" alt="Synthetic tile mosaic" width="380"> |
+| <img src="https://raw.githubusercontent.com/chrishavlin/mosaic-inset-mapper/main/docs/example/subset.png" alt="Subset image" width="380"> | <img src="https://raw.githubusercontent.com/chrishavlin/mosaic-inset-mapper/main/docs/example/mosaic.png" alt="Synthetic tile mosaic" width="380"> |
+
+From a clone of the repository:
 
 ```shell
 mosaic-inset-mapper docs/example/subset.png docs/example/mosaic.png --out-dir out/example
@@ -62,19 +199,19 @@ mosaic-inset-mapper docs/example/subset.png docs/example/mosaic.png --out-dir ou
 The mosaic with the subset's outline drawn on it. The cyan edge is the top of the
 subset.
 
-<img src="docs/example/output/overlay.png" alt="Mosaic with the located subset outlined" width="600">
+<img src="https://raw.githubusercontent.com/chrishavlin/mosaic-inset-mapper/main/docs/example/output/overlay.png" alt="Mosaic with the located subset outlined" width="600">
 
 ### `check.png`
 
 The subset beside the matching mosaic patch, resampled onto the subset's pixel grid,
 for checking the match by eye.
 
-<img src="docs/example/output/check.png" alt="Subset beside the matching mosaic patch" width="800">
+<img src="https://raw.githubusercontent.com/chrishavlin/mosaic-inset-mapper/main/docs/example/output/check.png" alt="Subset beside the matching mosaic patch" width="800">
 
 ### `result.json`
 
-The location and its scores. Abridged from the
-[full file](docs/example/output/result.json):
+The values of `result.to_dict()`, plus `inputs` and `config`. Abridged from the
+[full file](https://github.com/chrishavlin/mosaic-inset-mapper/blob/main/docs/example/output/result.json):
 
 ```json
 {
@@ -83,20 +220,30 @@ The location and its scores. Abridged from the
   "rotation_deg": 24.181,
   "scale": 0.44226,
   "transform": [[0.4035, -0.1812, 697.27], [0.1812, 0.4035, 498.85]],
-  "scores": {"features": 260, "spread": 1.0, "blocks": 1.0, "margin": 65.0}
+  "scores": {"features": 260, "spread": 1.0, "blocks": 1.0, "margin": 65.0},
+  "inputs": {"subset": "docs/example/subset.png", "mosaic": "docs/example/mosaic.png"},
+  "config": {"matching": {"scale_range": [0.1, 1.5], "ratio_test": 0.85}, "seed": 0}
 }
 ```
 
-- `status`: `matched`, `review` (plausible, check it by eye) or `not_found`. The
-  thresholds are provisional, so look at `check.png` before relying on a match.
-- `corners`: the subset's top-left, top-right, bottom-right and bottom-left corners,
-  in mosaic pixels.
-- `rotation_deg`: clockwise rotation of the subset in the mosaic.
-- `scale`: mosaic pixels per subset pixel.
-- `transform`: 2x3 matrix taking subset pixels to mosaic pixels.
-
 The fit differs slightly from the true rotation and scale because the mosaic's tiles
 are deliberately misplaced by up to 8 pixels.
+
+## Things to know
+
+- **Thresholds are provisional.** The `matched` and `review` thresholds were set
+  from a small number of samples, so check matches by eye and use the raw scores
+  when choosing your own.
+- **OpenCV clash.** `opencv-python` and `opencv-python-headless` (and their
+  `opencv-contrib-` variants) all install the `cv2` module and can conflict in one
+  environment. This package depends on `opencv-python-headless`. Look for more than
+  one of them in `pip list`; errors importing `cv2`, or missing functions, are
+  typical signs. Only one should be installed. Uninstall them all, then reinstall
+  the one you want, because removing one can delete files the others share.
+- **Random seed.** `locate` calls `cv2.setRNGSeed`, which changes OpenCV's random
+  state for the whole process. The value is `config.seed`.
+- **Zero means empty.** Pure black (0) areas are treated as missing data. This
+  includes NaN in float arrays, which becomes 0.
 
 ## Development
 
@@ -112,4 +259,4 @@ uv run docs/make_example.py       # regenerate the example files
 
 ## License
 
-[BSD 3-Clause](LICENSE)
+[BSD 3-Clause](https://github.com/chrishavlin/mosaic-inset-mapper/blob/main/LICENSE)

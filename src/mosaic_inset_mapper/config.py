@@ -135,6 +135,8 @@ def _toml_tables(table: dict[str, object], name: str = "") -> list[str]:
 
 @dataclass(frozen=True, kw_only=True)
 class PreprocessConfig:
+    """Empty-area masking and local normalization of both images."""
+
     norm_sigma: float = 20.0
     border_margin: int = 8
     empty_area_size: int = 25  # side of the smallest black square treated as empty
@@ -153,6 +155,8 @@ class PreprocessConfig:
 
 @dataclass(frozen=True, kw_only=True)
 class DetectionConfig:
+    """SIFT feature detection, tile by tile."""
+
     tile_size: int = 2048
     tile_overlap: int = 128
     contrast_threshold: float = 0.02
@@ -165,6 +169,8 @@ class DetectionConfig:
 
 @dataclass(frozen=True, kw_only=True)
 class MatchingConfig:
+    """The scales to search and how features are matched."""
+
     scale_range: tuple[float, float] = (0.1, 1.5)  # mosaic pixels per subset pixel
     scale_step: float = math.sqrt(2)
     ratio_test: float = 0.85
@@ -187,6 +193,8 @@ class MatchingConfig:
 
 @dataclass(frozen=True, kw_only=True)
 class FittingConfig:
+    """RANSAC fitting of candidate locations to the matches."""
+
     ransac_tol: float = 4.0
     ransac_iters: int = 20000
     min_matches: int = 5
@@ -223,6 +231,8 @@ class GroupingConfig:
 
 @dataclass(frozen=True, kw_only=True)
 class ScoringConfig:
+    """How candidates are scored and ranked."""
+
     block_grid: tuple[int, int] = (6, 5)  # columns, rows
     block_search: int = 6
     block_min_std: float = 0.25  # in normalized units; flatter blocks are not scored
@@ -266,7 +276,10 @@ class Thresholds:
 
 @dataclass(frozen=True, kw_only=True)
 class DecisionConfig:
-    """Provisional: set from two samples and their mismatched pairs."""
+    """Thresholds for "matched" and "review".
+
+    Provisional: set from a small number of samples.
+    """
 
     matched: Thresholds = Thresholds(features=20, spread=0.4, blocks=0.6, margin=2.0)
     review: Thresholds = Thresholds(features=8, spread=0.2, blocks=0.3, margin=1.2)
@@ -298,6 +311,8 @@ class DisplayConfig:
 
 @dataclass(frozen=True, kw_only=True)
 class LocateConfig:
+    """All the settings of a run; every value has a default."""
+
     preprocess: PreprocessConfig = PreprocessConfig()
     detection: DetectionConfig = DetectionConfig()
     matching: MatchingConfig = MatchingConfig()
