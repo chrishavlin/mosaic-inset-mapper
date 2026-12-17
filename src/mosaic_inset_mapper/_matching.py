@@ -8,28 +8,27 @@ import numpy as np
 from mosaic_inset_mapper._geometry import Fit, distinct
 from mosaic_inset_mapper._preprocess import content_mask, normalize, resize_by
 from mosaic_inset_mapper.config import (
-    MAX_CANDIDATES,
-    MIN_FIT_MATCHES,
-    RANSAC_ITERS,
-    RANSAC_TOL,
-    RATIO_TEST,
-    SCALE_STEP,
-    SIFT_TILE,
-    SIFT_TILE_OVERLAP,
+    DetectionConfig,
+    FittingConfig,
+    MatchingConfig,
+    PreprocessConfig,
 )
 
 
-def detect(normalized: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def detect(
+    normalized: np.ndarray, mask: np.ndarray, config: DetectionConfig
+) -> tuple[np.ndarray, np.ndarray]:
     """SIFT positions and RootSIFT descriptors, tile by tile to bound memory."""
     image = np.clip(normalized * 32 + 128, 0, 255).astype(np.uint8)
     sift = cv2.SIFT_create(contrastThreshold=0.02)
     height, width = image.shape
+    size, overlap = config.tile_size, config.tile_overlap
     positions, descriptors = [], []
-    for top in range(0, height, SIFT_TILE):
-        for left in range(0, width, SIFT_TILE):
-            y0, x0 = max(0, top - SIFT_TILE_OVERLAP), max(0, left - SIFT_TILE_OVERLAP)
-            y1 = top + SIFT_TILE + SIFT_TILE_OVERLAP
-            x1 = left + SIFT_TILE + SIFT_TILE_OVERLAP
+    for top in range(0, height, size):
+        for left in range(0, width, size):
+            y0, x0 = max(0, top - overlap), max(0, left - overlap)
+            y1 = top + size + overlap
+            x1 = left + size + overlap
             window = (slice(y0, y1), slice(x0, x1))
             keypoints, found = sift.detectAndCompute(image[window], mask[window])
             if not keypoints:
@@ -37,9 +36,9 @@ def detect(normalized: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.nda
             xy = np.array([k.pt for k in keypoints], np.float32) + (x0, y0)
             owned = (
                 (xy[:, 0] >= left)
-                & (xy[:, 0] < left + SIFT_TILE)
+                & (xy[:, 0] < left + size)
                 & (xy[:, 1] >= top)
-                & (xy[:, 1] < top + SIFT_TILE)
+                & (xy[:, 1] < top + size)
             )
             positions.append(xy[owned])
             descriptors.append(found[owned])
@@ -50,20 +49,26 @@ def detect(normalized: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.nda
     return np.concatenate(positions).astype(np.float32), desc.astype(np.float32)
 
 
-def subset_factors(scale_range: tuple[float, float]) -> list[float]:
+def subset_factors(config: MatchingConfig) -> list[float]:
     """Reduced subset sizes covering the scale range, never enlarging."""
-    low, high = (min(1.0, s) for s in scale_range)
-    steps = max(1, math.ceil(math.log(high / low) / math.log(SCALE_STEP)))
+    low, high = (min(1.0, s) for s in config.scale_range)
+    steps = max(1, math.ceil(math.log(high / low) / math.log(config.scale_step)))
     return sorted({float(f) for f in np.geomspace(high, low, steps + 1)}, reverse=True)
 
 
 def match_features(
-    subset: np.ndarray, mosaic: np.ndarray, scale_range: tuple[float, float]
+    subset: np.ndarray,
+    mosaic: np.ndarray,
+    preprocess: PreprocessConfig,
+    detection: DetectionConfig,
+    matching: MatchingConfig,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Putative matches as paired (subset, mosaic) pixel positions."""
     empty = np.empty((0, 2), np.float32)
-    mosaic_mask = content_mask(mosaic)
-    mosaic_xy, mosaic_desc = detect(normalize(mosaic, mosaic_mask), mosaic_mask)
+    mosaic_mask = content_mask(mosaic, preprocess)
+    mosaic_xy, mosaic_desc = detect(
+        normalize(mosaic, mosaic_mask, preprocess), mosaic_mask, detection
+    )
     if len(mosaic_xy) < 2:
         return empty, empty
     cv2.setRNGSeed(0)
@@ -72,15 +77,17 @@ def match_features(
     matcher.train()
 
     sources, targets = [empty], [empty]
-    for factor in subset_factors(scale_range):
+    for factor in subset_factors(matching):
         small = resize_by(subset, factor)
-        small_mask = content_mask(small)
-        xy, desc = detect(normalize(small, small_mask), small_mask)
+        small_mask = content_mask(small, preprocess)
+        xy, desc = detect(
+            normalize(small, small_mask, preprocess), small_mask, detection
+        )
         if not len(xy):
             continue
         ratio = np.array(subset.shape[::-1]) / np.array(small.shape[::-1])
         for near, far in matcher.knnMatch(desc, k=2):
-            if near.distance < RATIO_TEST * far.distance:
+            if near.distance < matching.ratio_test * far.distance:
                 sources.append(((xy[near.queryIdx] + 0.5) * ratio - 0.5)[None])
                 targets.append(mosaic_xy[near.trainIdx][None])
     return (
@@ -90,30 +97,34 @@ def match_features(
 
 
 def fit_candidates(
-    source: np.ndarray, target: np.ndarray, scale_range: tuple[float, float]
+    source: np.ndarray,
+    target: np.ndarray,
+    matching: MatchingConfig,
+    fitting: FittingConfig,
 ) -> list[Fit]:
-    """Peel off up to MAX_CANDIDATES similarity fits, strongest first."""
+    """Peel off up to `max_candidates` similarity fits, strongest first."""
+    low, high = matching.scale_range
     fits: list[Fit] = []
     cv2.setRNGSeed(0)
-    for _ in range(4 * MAX_CANDIDATES):
-        if len(fits) == MAX_CANDIDATES or len(source) < MIN_FIT_MATCHES:
+    for _ in range(4 * fitting.max_candidates):
+        if len(fits) == fitting.max_candidates or len(source) < fitting.min_matches:
             break
         transform, inliers = cv2.estimateAffinePartial2D(
             source,
             target,
             method=cv2.RANSAC,
-            ransacReprojThreshold=RANSAC_TOL,
-            maxIters=RANSAC_ITERS,
+            ransacReprojThreshold=fitting.ransac_tol,
+            maxIters=fitting.ransac_iters,
             confidence=0.9999,
         )
         if transform is None:
             break
         used = inliers.ravel().astype(bool)
-        if used.sum() < MIN_FIT_MATCHES:
+        if used.sum() < fitting.min_matches:
             break
         fit = Fit(transform, source[used])
-        if scale_range[0] <= fit.scale <= scale_range[1]:
-            fit.points = distinct(fit.points, RANSAC_TOL / fit.scale)
+        if low <= fit.scale <= high:
+            fit.points = distinct(fit.points, fitting.ransac_tol / fit.scale)
             fits.append(fit)
         source, target = source[~used], target[~used]
     return sorted(fits, key=lambda f: -len(f.points))

@@ -1,29 +1,203 @@
+"""Tuning settings. Lengths are in mosaic pixels unless a name says otherwise."""
+
+from __future__ import annotations
+
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from numbers import Integral, Real
+from typing import TypeVar
 
-# Lengths are in mosaic pixels unless a name says otherwise.
-NORM_SIGMA = 20.0
-BORDER_MARGIN = 8
-SIFT_TILE = 2048
-SIFT_TILE_OVERLAP = 128
-DEFAULT_SCALE_RANGE = (0.1, 1.5)
-SCALE_STEP = math.sqrt(2)
-RATIO_TEST = 0.85
-RANSAC_TOL = 4.0
-RANSAC_ITERS = 20000
-MIN_FIT_MATCHES = 5
-MAX_CANDIDATES = 5
+T = TypeVar("T")
 
-GROUP_POSE = (4.0, 1.06)  # rotation in degrees, scale ratio
-SAME_PLACE_POSE = (15.0, 1.25)
-GROUP_SHIFT_FRACTION = 0.25  # of the outline's diagonal
 
-BLOCK_GRID = (6, 5)  # columns, rows
-BLOCK_SEARCH = 6
-BLOCK_MIN_STD = 0.25  # in normalized units; flatter blocks are not scored
-BLOCK_MIN_CORR = 0.5
-MIN_USABLE_BLOCKS = 10
-SPREAD_GRID = (4, 4)
+def _to_float(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError(f"{name} must be a number, got {value!r}")
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return number
 
-# Provisional: set from two samples and their mismatched pairs.
-MATCHED = {"features": 20, "spread": 0.4, "blocks": 0.6, "margin": 2.0}
-REVIEW = {"features": 8, "spread": 0.2, "blocks": 0.3, "margin": 1.2}
+
+def _to_int(name: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, Integral):
+        raise TypeError(f"{name} must be an integer, got {value!r}")
+    return int(value)
+
+
+def _check(
+    config: object,
+    name: str,
+    convert: Callable[[str, object], T],
+    valid: Callable[[T], bool],
+    rule: str,
+) -> None:
+    """Convert a field of a frozen dataclass in place and validate it."""
+    value = getattr(config, name)
+    converted = convert(name, value)
+    if not valid(converted):
+        raise ValueError(f"{name} must be {rule}, got {value!r}")
+    object.__setattr__(config, name, converted)
+
+
+def _check_pair(
+    config: object,
+    name: str,
+    convert: Callable[[str, object], T],
+    valid: Callable[[tuple[T, T]], bool],
+    rule: str,
+) -> None:
+    def convert_pair(name: str, value: object) -> tuple[T, T]:
+        if not isinstance(value, (list, tuple)):
+            raise TypeError(f"{name} must be a list or tuple, got {value!r}")
+        if len(value) != 2:
+            raise ValueError(f"{name} must have two items, got {value!r}")
+        return convert(f"{name}[0]", value[0]), convert(f"{name}[1]", value[1])
+
+    _check(config, name, convert_pair, valid, rule)
+
+
+def _check_type(config: object, name: str, expected: type) -> None:
+    value = getattr(config, name)
+    if not isinstance(value, expected):
+        raise TypeError(f"{name} must be a {expected.__name__}, got {value!r}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class PreprocessConfig:
+    norm_sigma: float = 20.0
+    border_margin: int = 8
+
+    def __post_init__(self) -> None:
+        _check(self, "norm_sigma", _to_float, lambda v: v > 0, "> 0")
+        _check(self, "border_margin", _to_int, lambda v: v >= 0, ">= 0")
+
+
+@dataclass(frozen=True, kw_only=True)
+class DetectionConfig:
+    tile_size: int = 2048
+    tile_overlap: int = 128
+
+    def __post_init__(self) -> None:
+        _check(self, "tile_size", _to_int, lambda v: v >= 1, ">= 1")
+        _check(self, "tile_overlap", _to_int, lambda v: v >= 0, ">= 0")
+
+
+@dataclass(frozen=True, kw_only=True)
+class MatchingConfig:
+    scale_range: tuple[float, float] = (0.1, 1.5)  # mosaic pixels per subset pixel
+    scale_step: float = math.sqrt(2)
+    ratio_test: float = 0.85
+
+    def __post_init__(self) -> None:
+        _check_pair(
+            self,
+            "scale_range",
+            _to_float,
+            lambda v: 0 < v[0] <= v[1],
+            "(min, max) with 0 < min <= max",
+        )
+        _check(self, "scale_step", _to_float, lambda v: v > 1, "> 1")
+        _check(self, "ratio_test", _to_float, lambda v: 0 < v <= 1, "in (0, 1]")
+
+
+@dataclass(frozen=True, kw_only=True)
+class FittingConfig:
+    ransac_tol: float = 4.0
+    ransac_iters: int = 20000
+    min_matches: int = 5
+    max_candidates: int = 5
+
+    def __post_init__(self) -> None:
+        _check(self, "ransac_tol", _to_float, lambda v: v > 0, "> 0")
+        _check(self, "ransac_iters", _to_int, lambda v: v >= 1, ">= 1")
+        _check(self, "min_matches", _to_int, lambda v: v >= 2, ">= 2")
+        _check(self, "max_candidates", _to_int, lambda v: v >= 1, ">= 1")
+
+
+@dataclass(frozen=True, kw_only=True)
+class GroupingConfig:
+    """Limits on how far two fits may differ and still be related."""
+
+    max_rotation_deg: float = 4.0
+    max_scale_ratio: float = 1.06
+    same_place_max_rotation_deg: float = 15.0
+    same_place_max_scale_ratio: float = 1.25
+    max_shift_fraction: float = 0.25  # of the outline's diagonal
+
+    def __post_init__(self) -> None:
+        for name in ("max_rotation_deg", "same_place_max_rotation_deg"):
+            _check(self, name, _to_float, lambda v: 0 <= v <= 180, "in [0, 180]")
+        for name in ("max_scale_ratio", "same_place_max_scale_ratio"):
+            _check(self, name, _to_float, lambda v: v >= 1, ">= 1")
+        _check(self, "max_shift_fraction", _to_float, lambda v: v >= 0, ">= 0")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScoringConfig:
+    block_grid: tuple[int, int] = (6, 5)  # columns, rows
+    block_search: int = 6
+    block_min_std: float = 0.25  # in normalized units; flatter blocks are not scored
+    block_min_corr: float = 0.5
+    min_usable_blocks: int = 10
+    spread_grid: tuple[int, int] = (4, 4)  # columns, rows
+
+    def __post_init__(self) -> None:
+        for name in ("block_grid", "spread_grid"):
+            _check_pair(self, name, _to_int, lambda v: min(v) >= 1, ">= 1 in both")
+        _check(self, "block_search", _to_int, lambda v: v >= 0, ">= 0")
+        _check(self, "block_min_std", _to_float, lambda v: v >= 0, ">= 0")
+        _check(self, "block_min_corr", _to_float, lambda v: -1 <= v <= 1, "in [-1, 1]")
+        _check(self, "min_usable_blocks", _to_int, lambda v: v >= 1, ">= 1")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Thresholds:
+    """Scores a candidate must reach."""
+
+    features: float
+    spread: float
+    blocks: float
+    margin: float
+
+    def __post_init__(self) -> None:
+        for name in ("features", "margin"):
+            _check(self, name, _to_float, lambda v: v >= 0, ">= 0")
+        for name in ("spread", "blocks"):
+            _check(self, name, _to_float, lambda v: 0 <= v <= 1, "in [0, 1]")
+
+
+@dataclass(frozen=True, kw_only=True)
+class DecisionConfig:
+    """Provisional: set from two samples and their mismatched pairs."""
+
+    matched: Thresholds = Thresholds(features=20, spread=0.4, blocks=0.6, margin=2.0)
+    review: Thresholds = Thresholds(features=8, spread=0.2, blocks=0.3, margin=1.2)
+
+    def __post_init__(self) -> None:
+        _check_type(self, "matched", Thresholds)
+        _check_type(self, "review", Thresholds)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LocateConfig:
+    preprocess: PreprocessConfig = PreprocessConfig()
+    detection: DetectionConfig = DetectionConfig()
+    matching: MatchingConfig = MatchingConfig()
+    fitting: FittingConfig = FittingConfig()
+    grouping: GroupingConfig = GroupingConfig()
+    scoring: ScoringConfig = ScoringConfig()
+    decision: DecisionConfig = DecisionConfig()
+
+    def __post_init__(self) -> None:
+        _check_type(self, "preprocess", PreprocessConfig)
+        _check_type(self, "detection", DetectionConfig)
+        _check_type(self, "matching", MatchingConfig)
+        _check_type(self, "fitting", FittingConfig)
+        _check_type(self, "grouping", GroupingConfig)
+        _check_type(self, "scoring", ScoringConfig)
+        _check_type(self, "decision", DecisionConfig)

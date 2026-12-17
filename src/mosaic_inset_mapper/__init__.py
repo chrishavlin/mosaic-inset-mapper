@@ -2,5 +2,28 @@
 
 from mosaic_inset_mapper._core import locate
 from mosaic_inset_mapper._geometry import Result
+from mosaic_inset_mapper.config import (
+    DecisionConfig,
+    DetectionConfig,
+    FittingConfig,
+    GroupingConfig,
+    LocateConfig,
+    MatchingConfig,
+    PreprocessConfig,
+    ScoringConfig,
+    Thresholds,
+)
 
-__all__ = ["Result", "locate"]
+__all__ = [
+    "DecisionConfig",
+    "DetectionConfig",
+    "FittingConfig",
+    "GroupingConfig",
+    "LocateConfig",
+    "MatchingConfig",
+    "PreprocessConfig",
+    "Result",
+    "ScoringConfig",
+    "Thresholds",
+    "locate",
+]

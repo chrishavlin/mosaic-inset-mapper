@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from mosaic_inset_mapper.config import GROUP_SHIFT_FRACTION
+from mosaic_inset_mapper.config import GroupingConfig
 
 
 @dataclass
@@ -67,9 +67,16 @@ def distinct(points: np.ndarray, spacing: float) -> np.ndarray:
 
 
 def center_shift(
-    fit: Fit, lead: Fit, shape: tuple[int, ...], pose: tuple[float, float]
+    fit: Fit,
+    lead: Fit,
+    shape: tuple[int, ...],
+    pose: tuple[float, float],
+    config: GroupingConfig,
 ) -> np.ndarray | None:
-    """Offset of `fit` from `lead` at the subset's center, or None if unrelated."""
+    """Offset of `fit` from `lead` at the subset's center, or None if unrelated.
+
+    `pose` limits the rotation difference in degrees and the scale ratio.
+    """
     corners = outline(shape)
     center = corners.mean(axis=0, keepdims=True)
     turn = (fit.rotation_deg - lead.rotation_deg + 180) % 360 - 180
@@ -78,7 +85,7 @@ def center_shift(
     diagonal = float(np.linalg.norm(corners[2] - corners[0])) * lead.scale
     if abs(turn) > pose[0] or stretch > pose[1]:
         return None
-    if np.linalg.norm(shift) > GROUP_SHIFT_FRACTION * diagonal:
+    if np.linalg.norm(shift) > config.max_shift_fraction * diagonal:
         return None
     return shift
 

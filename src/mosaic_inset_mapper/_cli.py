@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
 from mosaic_inset_mapper._core import locate
 from mosaic_inset_mapper._io import load_gray, write_outputs
-from mosaic_inset_mapper.config import DEFAULT_SCALE_RANGE
+from mosaic_inset_mapper.config import MatchingConfig
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -20,12 +21,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         nargs=2,
         metavar=("MIN", "MAX"),
         help="mosaic pixels per subset pixel (default: {:g} to {:g})".format(
-            *DEFAULT_SCALE_RANGE
+            *MatchingConfig().scale_range
         ),
     )
     args = parser.parse_args(argv)
-    if args.scale_range and not 0 < args.scale_range[0] <= args.scale_range[1]:
-        parser.error("--scale-range needs 0 < MIN <= MAX")
+    if (
+        args.scale_range
+        and not 0 < args.scale_range[0] <= args.scale_range[1] < math.inf
+    ):
+        parser.error("--scale-range needs finite 0 < MIN <= MAX")
     sources = {args.subset.resolve().parent, args.mosaic.resolve().parent}
     if args.out_dir.resolve() in sources:
         parser.error("--out-dir must not be a folder that holds an input image")
@@ -44,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     inputs = {
         "subset": str(args.subset.resolve()),
         "mosaic": str(args.mosaic.resolve()),
-        "scale_range": scale_range or DEFAULT_SCALE_RANGE,
+        "scale_range": scale_range or MatchingConfig().scale_range,
     }
     write_outputs(args.out_dir, subset, mosaic, result, inputs)
     print(f"{result.status}: {args.out_dir / 'result.json'}")
