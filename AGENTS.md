@@ -15,3 +15,7 @@
 ## Testing
 - **Scoped testing by default:** For minor edits, run only the affected tests rather than the full suite. Widen the run when the change touches shared code.
 - **Output control:** Keep command flags concise and quiet where possible (`pytest -q --tb=short`, `ruff check --quiet`).
+
+## Agent Queue
+- If you were started by the agent queue (`scripts/agent-queue.sh`), read and follow
+  `scripts/agent-queue.md` before doing anything else.
