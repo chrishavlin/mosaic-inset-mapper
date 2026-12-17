@@ -7,7 +7,7 @@
 - **No fluff/churn comments:** NEVER write code comments explaining WHY you edited code, what changed in this turn, or obvious implementation details (e.g., NO `# Updated for feature X` or `# Added timeout parameter`). Only comment code if the core logic itself is non-obvious to an experienced developer reading it for the first time.
 - **Python conventions:**
   - Use **`uv`** for all Python environment management, package installation, and execution.
-  - Python 3.12+. Type hints are mandatory on function signatures; write clean docstrings only where necessary. Follow the existing formatting (Black/Ruff/PEP8).
+  - Python 3.11+. Type hints are mandatory on function signatures; write clean docstrings only where necessary. Follow the existing formatting (Black/Ruff/PEP8).
 
 ## No AI Attribution
 - NEVER add AI attribution anywhere: no `Co-authored-by` lines for AI tools, no "Generated with" lines, in commit messages, PR descriptions, code, or docs.

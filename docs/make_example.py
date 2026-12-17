@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["numpy", "opencv-python-headless", "pytest"]
-# ///
 """Regenerate the README example: `uv run docs/make_example.py`."""
 
 from __future__ import annotations
@@ -12,10 +8,11 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+from mosaic_inset_mapper import locate_inset
 
-import locate_inset
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+
 from test_locate_inset import (
     add_noise,
     cut_subset,
