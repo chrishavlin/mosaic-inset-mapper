@@ -121,7 +121,7 @@ def test_dump_config_output_is_config_input(
 
 def test_options_may_separate_the_images(tmp_path: Path) -> None:
     args, _ = parse_args([IMAGES[0], "--out-dir", str(tmp_path), IMAGES[1]])
-    assert [str(args.subset), str(args.mosaic)] == IMAGES
+    assert [str(p) for p in [*args.subsets, args.mosaic]] == IMAGES
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:

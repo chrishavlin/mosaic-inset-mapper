@@ -3,11 +3,16 @@ from __future__ import annotations
 import argparse
 import sys
 import tomllib
+from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 
-from mosaic_inset_mapper._core import locate
-from mosaic_inset_mapper._io import load_gray, write_outputs
+import numpy as np
+
+from mosaic_inset_mapper._core import locate_many
+from mosaic_inset_mapper._drawing import draw_overlay
+from mosaic_inset_mapper._io import load_gray, write_png, write_result
+from mosaic_inset_mapper._result import Result
 from mosaic_inset_mapper.config import LocateConfig, MatchingConfig, _merge
 
 
@@ -58,12 +63,26 @@ def _build_config(
 
 
 def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, LocateConfig]:
-    parser = argparse.ArgumentParser(description="Locate a subset image in a mosaic.")
+    parser = argparse.ArgumentParser(
+        description="Locate subset images in a mosaic.",
+        usage="%(prog)s SUBSET [SUBSET ...] MOSAIC --out-dir DIR [--no-overlay] "
+        "[options]",
+    )
     # Optional only so that --dump-config works without them.
-    parser.add_argument("subset", type=Path, nargs="?")
-    parser.add_argument("mosaic", type=Path, nargs="?")
+    parser.add_argument(
+        "images",
+        type=Path,
+        nargs="*",
+        metavar="IMAGE",
+        help="one or more subset images, then the mosaic",
+    )
     parser.add_argument(
         "--out-dir", type=Path, help="folder for the results (required)"
+    )
+    parser.add_argument(
+        "--no-overlay",
+        action="store_true",
+        help="write no overlay.png, and remove an old one",
     )
     parser.add_argument(
         "--config", type=Path, metavar="FILE", help="read settings from a TOML file"
@@ -102,20 +121,90 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, LocateConfig
         config = _build_config(args.config, args.overrides, args.scale_range)
     except (TypeError, ValueError) as error:
         parser.error(str(error))
+    # A single path is a subset with the mosaic missing.
+    paths = args.images
+    args.subsets = paths[:-1] if len(paths) > 1 else paths
+    args.mosaic = paths[-1] if len(paths) > 1 else None
     if args.dump_config:
         return args, config
     required = {
-        "subset": args.subset,
+        "subset": args.subsets,
         "mosaic": args.mosaic,
         "--out-dir": args.out_dir,
     }
-    missing = [name for name, value in required.items() if value is None]
+    missing = [name for name, value in required.items() if not value]
     if missing:
         parser.error(f"the following arguments are required: {', '.join(missing)}")
-    sources = {args.subset.resolve().parent, args.mosaic.resolve().parent}
-    if args.out_dir.resolve() in sources:
-        parser.error("--out-dir must not be a folder that holds an input image")
+    _check_outputs(parser, args.subsets, args.mosaic, args.out_dir)
     return args, config
+
+
+def _result_dir(out_dir: Path, subset: Path, subsets: list[Path]) -> Path:
+    return out_dir if len(subsets) == 1 else out_dir / subset.stem
+
+
+def _check_outputs(
+    parser: argparse.ArgumentParser,
+    subsets: list[Path],
+    mosaic: Path,
+    out_dir: Path,
+) -> None:
+    stems: dict[str, Path] = {}
+    for path in subsets:
+        key = path.stem.casefold()
+        if key in stems:
+            parser.error(f"subsets need different file names: {stems[key]} and {path}")
+        stems[key] = path
+    sources = {path.resolve().parent for path in [*subsets, mosaic]}
+    folders = [out_dir, *(_result_dir(out_dir, path, subsets) for path in subsets)]
+    if any(folder.resolve() in sources for folder in folders):
+        parser.error("--out-dir must not be a folder that holds an input image")
+
+
+def _run(args: argparse.Namespace, config: LocateConfig) -> int:
+    try:
+        mosaic = load_gray(args.mosaic, config)
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    overlay = args.out_dir / "overlay.png"
+    if args.no_overlay:
+        overlay.unlink(missing_ok=True)
+
+    loaded: list[tuple[Path, np.ndarray]] = []
+    unreadable: list[Path] = []
+
+    def load_subsets() -> Iterator[np.ndarray]:
+        for path in args.subsets:
+            try:
+                image = load_gray(path, config)
+            except (OSError, ValueError) as error:
+                print(f"error: {error}", file=sys.stderr)
+                unreadable.append(path)
+                continue
+            loaded.append((path, image))
+            yield image
+            del image
+
+    results: list[Result] = []
+    labels: list[str] = []
+    for result in locate_many(load_subsets(), mosaic, config=config):
+        path, subset = loaded.pop()
+        folder = _result_dir(args.out_dir, path, args.subsets)
+        inputs = {
+            "subset": str(path.resolve()),
+            "mosaic": str(args.mosaic.resolve()),
+        }
+        write_result(folder, subset, mosaic, result, inputs, config)
+        del subset
+        print(f"{result.status}: {folder / 'result.json'}")
+        results.append(result)
+        labels.append(path.stem)
+
+    if results and not args.no_overlay:
+        shown = labels if len(args.subsets) > 1 else None
+        write_png(overlay, draw_overlay(mosaic, results, shown))
+    return 2 if unreadable else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,20 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dump_config:
         print(config.to_toml(), end="")
         return 0
-    try:
-        subset = load_gray(args.subset, config)
-        mosaic = load_gray(args.mosaic, config)
-    except (OSError, ValueError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    result = locate(subset, mosaic, config=config)
-    inputs = {
-        "subset": str(args.subset.resolve()),
-        "mosaic": str(args.mosaic.resolve()),
-    }
-    write_outputs(args.out_dir, subset, mosaic, result, inputs, config)
-    print(f"{result.status}: {args.out_dir / 'result.json'}")
-    return 0
+    return _run(args, config)
 
 
 if __name__ == "__main__":

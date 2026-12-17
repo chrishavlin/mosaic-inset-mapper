@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import cv2
 import numpy as np
 
@@ -13,21 +15,91 @@ STATUS_COLOR = {
     "not_found": (0, 0, 255),
 }
 
-
 TOP_EDGE_COLOR = (255, 255, 0)
+Box = tuple[int, int, int, int]  # left, top, right, bottom
 
 
-def draw_overlay(mosaic: np.ndarray, result: Result) -> np.ndarray:
-    """BGR mosaic with the outline; the top edge is cyan. Bare if not found."""
+def draw_overlay(
+    mosaic: np.ndarray,
+    result: Result | Sequence[Result],
+    labels: Sequence[str] | None = None,
+) -> np.ndarray:
+    """BGR mosaic with an outline per located result; each top edge is cyan.
+
+    `result` is one result or a sequence of them. `labels`, if given, has one
+    string per result, written at its outline. Results with no location are not
+    drawn.
+    """
+    results = [result] if isinstance(result, Result) else list(result)
+    if labels is not None and len(labels) != len(results):
+        raise ValueError(f"got {len(labels)} labels for {len(results)} results")
     canvas = cv2.cvtColor(mosaic, cv2.COLOR_GRAY2BGR)
-    if result.corners is None:
-        return canvas
-    corners = np.round(result.corners).astype(np.int32)
     width = max(2, round(max(mosaic.shape) / 800))
-    cv2.polylines(canvas, [corners], True, STATUS_COLOR[result.status], width)
-    top_left, top_right = (tuple(int(v) for v in c) for c in corners[:2])
-    cv2.line(canvas, top_left, top_right, TOP_EDGE_COLOR, width)
+    for found in results:
+        if found.corners is None:
+            continue
+        corners = np.round(found.corners).astype(np.int32)
+        cv2.polylines(canvas, [corners], True, STATUS_COLOR[found.status], width)
+        top_left, top_right = (tuple(int(v) for v in c) for c in corners[:2])
+        cv2.line(canvas, top_left, top_right, TOP_EDGE_COLOR, width)
+    # Labels go on after every outline, so that no outline crosses one out.
+    taken: list[Box] = []
+    for found, label in zip(results, labels or []):
+        if found.corners is not None:
+            color = STATUS_COLOR[found.status]
+            taken.append(draw_label(canvas, label, found.corners, color, taken))
     return canvas
+
+
+def place_label(
+    size: tuple[int, int],
+    corners: np.ndarray,
+    shape: tuple[int, ...],
+    taken: list[Box],
+) -> Box:
+    """A box at one of the corners, inside the image and clear of `taken`."""
+    width, height = size
+
+    def box(x: float, y: float) -> Box:
+        left = max(0, min(round(float(x)), shape[1] - width))
+        top = max(0, min(round(float(y)), shape[0] - height))
+        return left, top, left + width, top + height
+
+    def is_clear(a: Box) -> bool:
+        return all(
+            a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1] for b in taken
+        )
+
+    choices = [box(x, y - height) for x, y in corners]
+    choices += [box(x, y) for x, y in corners]
+    left, top = choices[0][:2]
+    for i in range(1, len(taken) + 1):
+        choices += [box(left, top + height * i), box(left, top - height * i)]
+    return next((c for c in choices if is_clear(c)), choices[0])
+
+
+def draw_label(
+    canvas: np.ndarray,
+    text: str,
+    corners: np.ndarray,
+    color: tuple[int, int, int],
+    taken: list[Box],
+) -> Box:
+    """Write `text`, sized to the image, on a black box, and return the box."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    height = max(12, round(max(canvas.shape[:2]) / 60))
+    weight = max(1, round(height / 10))
+    scale = cv2.getFontScaleFromHeight(font, height, weight)
+    pad = max(2, height // 3)
+    text_width = cv2.getTextSize(text, font, scale, weight)[0][0]
+    scale *= min(1.0, max(1, canvas.shape[1] - 2 * pad) / max(1, text_width))
+    (text_width, text_height), baseline = cv2.getTextSize(text, font, scale, weight)
+    size = (text_width + 2 * pad, text_height + baseline + 2 * pad)
+    box = place_label(size, corners, canvas.shape, taken)
+    cv2.rectangle(canvas, box[:2], (box[2] - 1, box[3] - 1), (0, 0, 0), -1)
+    origin = (box[0] + pad, box[1] + pad + text_height)
+    cv2.putText(canvas, text, origin, font, scale, color, weight, cv2.LINE_AA)
+    return box
 
 
 def stretch_contrast(

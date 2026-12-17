@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import fields, replace
 
 import numpy as np
 
 from mosaic_inset_mapper._geometry import FitGroup, center_shift
-from mosaic_inset_mapper._matching import fit_candidates, match_features
+from mosaic_inset_mapper._matching import (
+    PreparedMosaic,
+    fit_candidates,
+    match_subset,
+    prepare_mosaic,
+)
 from mosaic_inset_mapper._result import Candidate, Result, Status
 from mosaic_inset_mapper._scoring import decide, group_fits, score
 from mosaic_inset_mapper.config import LocateConfig
@@ -60,19 +66,58 @@ def locate(
     Calls `cv2.setRNGSeed`, which changes OpenCV's random state for the whole
     process.
     """
-    _check_image("subset", subset)
+    return next(locate_many([subset], mosaic, scale_range, config=config))
+
+
+def locate_many(
+    subsets: Iterable[np.ndarray],
+    mosaic: np.ndarray,
+    scale_range: tuple[float, float] | None = None,
+    *,
+    config: LocateConfig | None = None,
+) -> Iterator[Result]:
+    """Locate each of `subsets` in `mosaic`, preparing the mosaic only once.
+
+    Yields one result per subset, in order, each equal to what `locate` returns.
+    Subsets are taken from the iterable one at a time, so a generator does not
+    have to hold them all. The mosaic and settings are checked by this call, and
+    each subset when its turn comes. The mosaic must not change while iterating.
+    Arguments are otherwise as for `locate`.
+    """
     _check_image("mosaic", mosaic)
     config = config or LocateConfig()
     if scale_range is not None:
         matching = replace(config.matching, scale_range=scale_range)
         config = replace(config, matching=matching)
-    source, target = match_features(
-        subset,
-        mosaic,
-        config.preprocess,
-        config.detection,
-        config.matching,
-        config.seed,
+    return _locate_each(subsets, mosaic, config)
+
+
+def _locate_each(
+    subsets: Iterable[np.ndarray], mosaic: np.ndarray, config: LocateConfig
+) -> Iterator[Result]:
+    prepared = None
+    for subset in subsets:
+        _check_image("subset", subset)
+        if prepared is None:
+            prepared = prepare_mosaic(
+                mosaic,
+                config.preprocess,
+                config.detection,
+                config.matching,
+                config.seed,
+            )
+        yield _locate_prepared(subset, mosaic, prepared, config)
+        del subset  # not kept while the next one is loaded
+
+
+def _locate_prepared(
+    subset: np.ndarray,
+    mosaic: np.ndarray,
+    prepared: PreparedMosaic,
+    config: LocateConfig,
+) -> Result:
+    source, target = match_subset(
+        subset, prepared, config.preprocess, config.detection, config.matching
     )
     candidates = group_fits(
         fit_candidates(source, target, config.matching, config.fitting, config.seed),
