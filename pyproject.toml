@@ -24,7 +24,7 @@ dependencies = ["numpy", "opencv-python-headless"]
 Repository = "https://github.com/chrishavlin/mosaic-inset-mapper"
 
 [project.scripts]
-mosaic-inset-mapper = "mosaic_inset_mapper.locate_inset:main"
+mosaic-inset-mapper = "mosaic_inset_mapper._cli:main"
 
 [dependency-groups]
 dev = ["pytest", "ruff"]
