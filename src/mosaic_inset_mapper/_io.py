@@ -66,7 +66,7 @@ def write_outputs(
     config: LocateConfig,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    report = {**result.to_dict(), "inputs": inputs}
+    report = {**result.to_dict(), "inputs": inputs, "config": config.to_dict()}
     (out_dir / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     write_png(out_dir / "overlay.png", draw_overlay(mosaic, result))
     check = out_dir / "check.png"

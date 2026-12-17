@@ -66,7 +66,7 @@ def test_public_names() -> None:
 
 def test_to_dict_layout(pair: tuple[np.ndarray, np.ndarray]) -> None:
     expected = json.loads((EXAMPLE / "output" / "result.json").read_text())
-    del expected["inputs"]
+    del expected["inputs"], expected["config"]
     report = mim.locate(*pair).to_dict()
 
     assert layout(report) == layout(expected)

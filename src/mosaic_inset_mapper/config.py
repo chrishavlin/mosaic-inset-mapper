@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
+import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from numbers import Integral, Real
-from typing import TypeVar
+from pathlib import Path
+from typing import Self, TypeVar
 
 T = TypeVar("T")
 
@@ -75,6 +77,60 @@ def _check_type(config: object, name: str, expected: type) -> None:
     value = getattr(config, name)
     if not isinstance(value, expected):
         raise TypeError(f"{name} must be a {expected.__name__}, got {value!r}")
+
+
+def _merge(base: T, data: object, prefix: str = "") -> T:
+    """Return `base` with the values from the nested dict `data`."""
+    if not isinstance(data, dict):
+        name = prefix.rstrip(".") or "config"
+        raise TypeError(f"{name} must be a table, got {data!r}")
+    known = {field.name for field in fields(base)}
+    changes = {}
+    for key, value in data.items():
+        path = f"{prefix}{key}"
+        if key not in known:
+            raise ValueError(f"unknown key {path}")
+        current = getattr(base, key)
+        if is_dataclass(current):
+            value = _merge(current, value, f"{path}.")
+        elif isinstance(value, dict):
+            raise TypeError(f"{path} must be a value, not a table")
+        changes[key] = value
+    try:
+        return replace(base, **changes)
+    except (TypeError, ValueError) as error:
+        raise type(error)(f"{prefix}{error}") from None
+
+
+def _plain(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _toml_value(value: object) -> str:
+    if type(value) in (int, float):
+        return repr(value)
+    if type(value) is list:
+        return f"[{', '.join(map(_toml_value, value))}]"
+    raise TypeError(f"cannot write {value!r} as TOML")
+
+
+def _toml_tables(table: dict[str, object], name: str = "") -> list[str]:
+    """One block of lines per table, each table's own values before its subtables."""
+    values = [
+        f"{key} = {_toml_value(value)}"
+        for key, value in table.items()
+        if not isinstance(value, dict)
+    ]
+    header = [f"[{name}]"] if name else []
+    blocks = ["\n".join(header + values)] if values else []
+    for key, value in table.items():
+        if isinstance(value, dict):
+            blocks += _toml_tables(value, f"{name}.{key}" if name else key)
+    return blocks
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -265,3 +321,20 @@ class LocateConfig:
         _check_type(self, "display", DisplayConfig)
         rule = "a signed 32-bit integer"
         _check(self, "seed", _to_int, lambda v: -(2**31) <= v < 2**31, rule)
+
+    def to_dict(self) -> dict[str, object]:
+        """Nested plain values, with pairs as lists."""
+        return _plain(asdict(self))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> Self:
+        """Build a config from nested dicts; missing keys keep their defaults."""
+        return _merge(cls(), data)
+
+    @classmethod
+    def from_toml(cls, path: str | Path) -> Self:
+        with open(path, "rb") as file:
+            return cls.from_dict(tomllib.load(file))
+
+    def to_toml(self) -> str:
+        return "\n\n".join(_toml_tables(self.to_dict())) + "\n"
