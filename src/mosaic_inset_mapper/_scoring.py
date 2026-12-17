@@ -7,14 +7,15 @@ import cv2
 import numpy as np
 
 from mosaic_inset_mapper._geometry import (
-    Candidate,
     Fit,
+    FitGroup,
     center_shift,
     distinct,
     outline,
     warp_to_subset,
 )
 from mosaic_inset_mapper._preprocess import content_mask, normalize, resize_by
+from mosaic_inset_mapper._result import Status
 from mosaic_inset_mapper.config import (
     DecisionConfig,
     FittingConfig,
@@ -26,9 +27,9 @@ from mosaic_inset_mapper.config import (
 
 def group_fits(
     fits: list[Fit], shape: tuple[int, ...], config: GroupingConfig
-) -> list[Candidate]:
+) -> list[FitGroup]:
     pose = (config.max_rotation_deg, config.max_scale_ratio)
-    groups: list[Candidate] = []
+    groups: list[FitGroup] = []
     for fit in fits:
         for group in groups:
             shift = center_shift(fit, group.best, shape, pose, config)
@@ -37,7 +38,7 @@ def group_fits(
                 group.shifts.append([float(v) for v in shift])
                 break
         else:
-            groups.append(Candidate([fit], fit.apply(outline(shape)), []))
+            groups.append(FitGroup([fit], fit.apply(outline(shape)), []))
     return groups
 
 
@@ -93,7 +94,7 @@ def feature_spread(
 
 
 def score(
-    candidate: Candidate,
+    candidate: FitGroup,
     subset: np.ndarray,
     mosaic: np.ndarray,
     preprocess: PreprocessConfig,
@@ -120,7 +121,7 @@ def score(
     }
 
 
-def decide(candidates: list[Candidate], config: DecisionConfig) -> str:
+def decide(candidates: list[FitGroup], config: DecisionConfig) -> Status:
     if not candidates:
         return "not_found"
     scores = candidates[0].scores
