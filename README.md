@@ -251,11 +251,15 @@ With [`uv`](https://docs.astral.sh/uv/) installed, run these from a clone of the
 repository:
 
 ```shell
-uv run pytest -q --tb=short       # tests
-uv run ruff check                 # lint
-uv run ruff format                # format
-uv run docs/make_example.py       # regenerate the example files
+uv run pytest -q --tb=short            # tests
+uv run ruff check                      # lint
+uv run ruff format                     # format
+uv run docs/make_example.py            # generate the example in out/example/
+uv run docs/make_example.py --update   # overwrite the committed docs/example/
 ```
+
+The example's output differs slightly between machines, so use `--update` only when the
+committed files should change.
 
 ## License
 

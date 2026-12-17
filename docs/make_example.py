@@ -1,7 +1,15 @@
-"""Regenerate the README example: `uv run docs/make_example.py`."""
+"""Generate the README example.
+
+`uv run docs/make_example.py` writes the images and results to the git-ignored
+`out/example/`. Add `--update` to overwrite the committed files in `docs/example/`.
+
+Small differences between machines are expected: a few pixels of `subset.png` can change
+by one gray level, which slightly shifts the numbers in `result.json`.
+"""
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -22,7 +30,8 @@ from test_locate_inset import (
     true_transform,
 )
 
-EXAMPLE = ROOT / "docs" / "example"
+COMMITTED_EXAMPLE = ROOT / "docs" / "example"
+SCRATCH_EXAMPLE = ROOT / "out" / "example"
 MOSAIC_SIZE = 1200
 GRID = 3
 TILE = 400
@@ -47,23 +56,33 @@ def make_mosaic(scene: np.ndarray, seed: int) -> np.ndarray:
     return np.where(mosaic > 0, add_noise(mosaic, 2, seed), 0).astype(np.uint8)
 
 
-def main() -> int:
-    EXAMPLE.mkdir(parents=True, exist_ok=True)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate the README example.")
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="overwrite the committed files in docs/example/ "
+        "(default: write to out/example/)",
+    )
+    args = parser.parse_args(argv)
+    example = COMMITTED_EXAMPLE if args.update else SCRATCH_EXAMPLE
+
+    example.mkdir(parents=True, exist_ok=True)
     rock = make_rock(1, MOSAIC_SIZE)
     subset = cut_subset(rock, true_transform(ROTATION_DEG, SCALE))
-    subset_path, mosaic_path = EXAMPLE / "subset.png", EXAMPLE / "mosaic.png"
+    subset_path, mosaic_path = example / "subset.png", example / "mosaic.png"
     write_png(subset_path, add_noise(subset, 4, seed=2))
     write_png(mosaic_path, make_mosaic(shrink(rock), seed=3))
 
-    output = EXAMPLE / "output"
+    output = example / "output"
     code = run_cli([str(subset_path), str(mosaic_path), "--out-dir", str(output)])
     if code:
         return code
-    # Keep machine-specific absolute paths out of the committed example.
+    # Keep machine-specific absolute paths out of the example.
     report_path = output / "result.json"
     report = json.loads(report_path.read_text())
-    for name in ("subset", "mosaic"):
-        report["inputs"][name] = str(Path(report["inputs"][name]).relative_to(ROOT))
+    for name, path in (("subset", subset_path), ("mosaic", mosaic_path)):
+        report["inputs"][name] = str(path.relative_to(ROOT))
     report_path.write_text(json.dumps(report, indent=2) + "\n")
     return 0
 
