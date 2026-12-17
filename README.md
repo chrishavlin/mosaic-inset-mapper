@@ -55,6 +55,24 @@ subset = to_gray8(rgb_image)
 
 Arrays that are not 8-bit are stretched to 8 bits between two percentiles.
 
+### Locate several subsets
+
+`locate_many` prepares the mosaic once, which saves time when there are several
+subsets and the mosaic is large. It yields one result per subset, in order:
+
+```python
+from mosaic_inset_mapper import locate_many
+
+paths = [Path("a.png"), Path("b.png")]
+subsets = (load_gray(path) for path in paths)
+for path, result in zip(paths, locate_many(subsets, mosaic)):
+    print(path.stem, result.status)
+```
+
+It takes the same `scale_range` and `config` as `locate`, and gives the same
+results. Subsets are taken from the iterable one at a time, so with a generator
+they are not all in memory at once.
+
 ### The result
 
 - `status`: `matched`, `review` (plausible, check it by eye) or `not_found`.
@@ -117,6 +135,14 @@ if result.status != "not_found" or result.other_candidates:
     cv2.imwrite("check.png", draw_check(subset, mosaic, result, config))
 ```
 
+`draw_overlay` also takes a sequence of results, and optionally a label for each,
+to show them all on one image:
+
+```python
+results = list(locate_many([first, second], mosaic))
+cv2.imwrite("overlay.png", draw_overlay(mosaic, results, ["first", "second"]))
+```
+
 For a `not_found` result, `draw_check` shows the best rejected candidate, and
 raises `ValueError` if there is none.
 
@@ -139,6 +165,36 @@ mosaic-inset-mapper SUBSET MOSAIC --out-dir out/sample
 This writes `result.json`, `overlay.png` and, if there is a candidate to show,
 `check.png` to the output folder, which must not be a folder holding an input
 image.
+
+### Several subsets
+
+Give any number of subsets, followed by the mosaic. The mosaic is prepared only
+once:
+
+```shell
+mosaic-inset-mapper a.png b.png mosaic.png --out-dir out/sample
+```
+
+The output folder then holds:
+
+```text
+out/sample/
+├── overlay.png       every located subset, labeled with its file name
+├── a/
+│   ├── result.json
+│   └── check.png     if there is a candidate to show
+└── b/
+    ├── result.json
+    └── check.png
+```
+
+The subfolders and labels are the subset file names without their extensions, so
+these must differ by more than case. None of the folders written to may hold an
+input image. An unreadable subset is reported and skipped, and the exit code is
+then 2. An unreadable mosaic stops the run.
+
+`--no-overlay` writes no `overlay.png`, for one subset or several, and removes an
+existing one from the output folder.
 
 To narrow the scale range:
 

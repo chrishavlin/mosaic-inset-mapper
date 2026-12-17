@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from mosaic_inset_mapper._drawing import draw_check, draw_overlay
+from mosaic_inset_mapper._drawing import draw_check
 from mosaic_inset_mapper._result import Result
 from mosaic_inset_mapper.config import LocateConfig
 
@@ -57,7 +57,7 @@ def load_gray(path: Path, config: LocateConfig | None = None) -> np.ndarray:
     return to_gray8(image, bgr=True, config=config)
 
 
-def write_outputs(
+def write_result(
     out_dir: Path,
     subset: np.ndarray,
     mosaic: np.ndarray,
@@ -68,7 +68,6 @@ def write_outputs(
     out_dir.mkdir(parents=True, exist_ok=True)
     report = {**result.to_dict(), "inputs": inputs, "config": config.to_dict()}
     (out_dir / "result.json").write_text(json.dumps(report, indent=2) + "\n")
-    write_png(out_dir / "overlay.png", draw_overlay(mosaic, result))
     check = out_dir / "check.png"
     if result.status != "not_found" or result.other_candidates:
         write_png(check, draw_check(subset, mosaic, result, config))

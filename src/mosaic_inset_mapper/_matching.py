@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -60,30 +61,46 @@ def subset_factors(config: MatchingConfig) -> list[float]:
     return sorted({float(f) for f in np.geomspace(high, low, steps + 1)}, reverse=True)
 
 
-def match_features(
-    subset: np.ndarray,
+@dataclass(frozen=True)
+class PreparedMosaic:
+    """The mosaic's feature positions and the index over their descriptors."""
+
+    xy: np.ndarray
+    matcher: cv2.FlannBasedMatcher | None  # None if there are too few features
+
+
+def prepare_mosaic(
     mosaic: np.ndarray,
     preprocess: PreprocessConfig,
     detection: DetectionConfig,
     matching: MatchingConfig,
     seed: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Putative matches as paired (subset, mosaic) pixel positions."""
-    empty = np.empty((0, 2), np.float32)
-    mosaic_mask = content_mask(mosaic, preprocess)
-    mosaic_xy, mosaic_desc = detect(
-        normalize(mosaic, mosaic_mask, preprocess), mosaic_mask, preprocess, detection
-    )
-    if len(mosaic_xy) < 2:
-        return empty, empty
+) -> PreparedMosaic:
+    mask = content_mask(mosaic, preprocess)
+    xy, desc = detect(normalize(mosaic, mask, preprocess), mask, preprocess, detection)
+    if len(xy) < 2:
+        return PreparedMosaic(xy, None)
     cv2.setRNGSeed(seed)
     matcher = cv2.FlannBasedMatcher(
         {"algorithm": 1, "trees": matching.flann_trees},
         {"checks": matching.flann_checks},
     )
-    matcher.add([mosaic_desc])
+    matcher.add([desc])
     matcher.train()
+    return PreparedMosaic(xy, matcher)
 
+
+def match_subset(
+    subset: np.ndarray,
+    mosaic: PreparedMosaic,
+    preprocess: PreprocessConfig,
+    detection: DetectionConfig,
+    matching: MatchingConfig,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Putative matches as paired (subset, mosaic) pixel positions."""
+    empty = np.empty((0, 2), np.float32)
+    if mosaic.matcher is None:
+        return empty, empty
     sources, targets = [empty], [empty]
     for factor in subset_factors(matching):
         small = resize_by(subset, factor)
@@ -94,10 +111,10 @@ def match_features(
         if not len(xy):
             continue
         ratio = np.array(subset.shape[::-1]) / np.array(small.shape[::-1])
-        for near, far in matcher.knnMatch(desc, k=2):
+        for near, far in mosaic.matcher.knnMatch(desc, k=2):
             if near.distance < matching.ratio_test * far.distance:
                 sources.append(((xy[near.queryIdx] + 0.5) * ratio - 0.5)[None])
-                targets.append(mosaic_xy[near.trainIdx][None])
+                targets.append(mosaic.xy[near.trainIdx][None])
     return (
         np.concatenate(sources).astype(np.float32),
         np.concatenate(targets).astype(np.float32),

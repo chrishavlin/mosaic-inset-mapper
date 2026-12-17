@@ -41,6 +41,7 @@ def test_public_names() -> None:
     assert sorted(mim.__all__) == sorted(
         [
             "locate",
+            "locate_many",
             "Result",
             "Candidate",
             "LocateConfig",
