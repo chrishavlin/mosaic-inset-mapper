@@ -6,12 +6,15 @@ import math
 from dataclasses import FrozenInstanceError, asdict
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
 from mosaic_inset_mapper import (
+    ConversionConfig,
     DecisionConfig,
     DetectionConfig,
+    DisplayConfig,
     FittingConfig,
     GroupingConfig,
     LocateConfig,
@@ -21,6 +24,8 @@ from mosaic_inset_mapper import (
     Thresholds,
     locate,
 )
+from mosaic_inset_mapper._drawing import stretch_contrast
+from mosaic_inset_mapper._preprocess import content_mask, normalize
 from mosaic_inset_mapper.locate_inset import load_gray
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "docs" / "example"
@@ -29,18 +34,33 @@ THRESHOLDS = {"features": 1, "spread": 0.5, "blocks": 0.5, "margin": 1}
 
 def test_defaults() -> None:
     assert asdict(LocateConfig()) == {
-        "preprocess": {"norm_sigma": 20.0, "border_margin": 8},
-        "detection": {"tile_size": 2048, "tile_overlap": 128},
+        "preprocess": {
+            "norm_sigma": 20.0,
+            "border_margin": 8,
+            "empty_area_size": 25,
+            "std_floor": 1.0,
+            "std_floor_fraction": 0.5,
+            "clip_limit": 4.0,
+        },
+        "detection": {
+            "tile_size": 2048,
+            "tile_overlap": 128,
+            "contrast_threshold": 0.02,
+        },
         "matching": {
             "scale_range": (0.1, 1.5),
             "scale_step": math.sqrt(2),
             "ratio_test": 0.85,
+            "flann_trees": 4,
+            "flann_checks": 128,
         },
         "fitting": {
             "ransac_tol": 4.0,
             "ransac_iters": 20000,
             "min_matches": 5,
             "max_candidates": 5,
+            "ransac_confidence": 0.9999,
+            "attempts_per_candidate": 4,
         },
         "grouping": {
             "max_rotation_deg": 4.0,
@@ -56,11 +76,18 @@ def test_defaults() -> None:
             "block_min_corr": 0.5,
             "min_usable_blocks": 10,
             "spread_grid": (4, 4),
+            "block_blur_sigma": 1.0,
+            "block_min_size": 8,
+            "block_min_valid_fraction": 0.5,
+            "rank_block_offset": 0.1,
         },
         "decision": {
             "matched": {"features": 20, "spread": 0.4, "blocks": 0.6, "margin": 2.0},
             "review": {"features": 8, "spread": 0.2, "blocks": 0.3, "margin": 1.2},
         },
+        "conversion": {"percentiles": (0.1, 99.9)},
+        "display": {"percentiles": (0.5, 99.5)},
+        "seed": 0,
     }
 
 
@@ -101,6 +128,26 @@ def test_defaults() -> None:
         (Thresholds, "spread", 1.1),
         (Thresholds, "blocks", -0.1),
         (Thresholds, "margin", -1),
+        (PreprocessConfig, "empty_area_size", 0),
+        (PreprocessConfig, "std_floor", 0),
+        (PreprocessConfig, "std_floor_fraction", -0.1),
+        (PreprocessConfig, "clip_limit", 0),
+        (DetectionConfig, "contrast_threshold", 0),
+        (MatchingConfig, "flann_trees", 0),
+        (MatchingConfig, "flann_checks", 0),
+        (FittingConfig, "ransac_confidence", 0),
+        (FittingConfig, "ransac_confidence", 1),
+        (FittingConfig, "attempts_per_candidate", 0),
+        (ScoringConfig, "block_blur_sigma", 0),
+        (ScoringConfig, "block_min_size", 0),
+        (ScoringConfig, "block_min_valid_fraction", -0.1),
+        (ScoringConfig, "block_min_valid_fraction", 1.1),
+        (ScoringConfig, "rank_block_offset", -0.1),
+        (ConversionConfig, "percentiles", (-1, 99)),
+        (ConversionConfig, "percentiles", (50, 50)),
+        (DisplayConfig, "percentiles", (1, 101)),
+        (LocateConfig, "seed", 2**31),
+        (LocateConfig, "seed", -(2**31) - 1),
     ],
 )
 def test_rejects_bad_value(cls: type, name: str, value: object) -> None:
@@ -123,6 +170,9 @@ def test_rejects_bad_value(cls: type, name: str, value: object) -> None:
         (Thresholds, "features", None),
         (DecisionConfig, "matched", THRESHOLDS),
         (LocateConfig, "fitting", None),
+        (LocateConfig, "conversion", None),
+        (LocateConfig, "display", None),
+        (LocateConfig, "seed", 0.0),
     ],
 )
 def test_rejects_wrong_type(cls: type, name: str, value: object) -> None:
@@ -172,3 +222,44 @@ def test_scale_range_argument_overrides_config(
     assert locate(*pair, (0.4, 0.5), config=config).status == "matched"
     with pytest.raises(ValueError, match="scale_range"):
         locate(*pair, (0.5, 0.4), config=config)
+
+
+def test_clip_limit_bounds_normalize() -> None:
+    image = np.full((64, 64), 100, np.uint8)
+    image[32, 32] = 255
+    mask = np.full(image.shape, 255, np.uint8)
+    assert normalize(image, mask, PreprocessConfig()).max() == 4
+    assert normalize(image, mask, PreprocessConfig(clip_limit=2)).max() == 2
+
+
+def test_empty_area_size_decides_what_is_masked() -> None:
+    image = np.full((64, 64), 100, np.uint8)
+    image[20:40, 20:40] = 0
+    assert content_mask(image, PreprocessConfig()).all()
+    assert not content_mask(image, PreprocessConfig(empty_area_size=15))[30, 30]
+
+
+def test_conversion_percentiles_change_load_gray(tmp_path: Path) -> None:
+    path = tmp_path / "ramp.png"
+    cv2.imwrite(str(path), np.arange(1, 1001, dtype=np.uint16).reshape(25, 40))
+    config = LocateConfig(conversion=ConversionConfig(percentiles=(25, 75)))
+    default, narrow = load_gray(path), load_gray(path, config)
+    assert (default == 255).sum() < 5
+    assert (narrow == 255).sum() >= 250
+
+
+def test_display_percentiles_change_stretch_contrast() -> None:
+    image = np.arange(200, dtype=np.uint8).reshape(10, 20)
+    default, _ = stretch_contrast(image, DisplayConfig())
+    narrow, note = stretch_contrast(image, DisplayConfig(percentiles=(25, 75)))
+    assert (narrow == 255).sum() > (default == 255).sum()
+    assert "50-149" in note
+
+
+def test_same_seed_gives_equal_transforms(
+    pair: tuple[np.ndarray, np.ndarray],
+) -> None:
+    config = LocateConfig(seed=7)
+    first, second = (locate(*pair, config=config) for _ in range(2))
+    assert first.best is not None and second.best is not None
+    np.testing.assert_array_equal(first.best.best.transform, second.best.best.transform)

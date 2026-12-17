@@ -8,8 +8,9 @@ from mosaic_inset_mapper.config import PreprocessConfig
 
 def content_mask(image: np.ndarray, config: PreprocessConfig) -> np.ndarray:
     """Mask (255 = usable) that drops empty black areas but keeps small dark holes."""
+    side = config.empty_area_size
     empty = cv2.morphologyEx(
-        (image == 0).astype(np.uint8), cv2.MORPH_OPEN, np.ones((25, 25), np.uint8)
+        (image == 0).astype(np.uint8), cv2.MORPH_OPEN, np.ones((side, side), np.uint8)
     )
     margin = 2 * config.border_margin + 1
     grown = cv2.dilate(empty, np.ones((margin, margin), np.uint8))
@@ -31,8 +32,9 @@ def normalize(
     variance = blur(((values - mean) * weights) ** 2) / total
     std = np.sqrt(np.maximum(variance, 0))
     typical = float(np.median(std[mask > 0])) if mask.any() else 0.0
-    floor = max(1.0, 0.5 * typical)
-    return np.clip((values - mean) / np.maximum(std, floor), -4, 4) * weights
+    floor = max(config.std_floor, config.std_floor_fraction * typical)
+    limit = config.clip_limit
+    return np.clip((values - mean) / np.maximum(std, floor), -limit, limit) * weights
 
 
 def resize_by(image: np.ndarray, factor: float) -> np.ndarray:

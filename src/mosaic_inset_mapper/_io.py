@@ -8,9 +8,10 @@ import numpy as np
 
 from mosaic_inset_mapper._drawing import draw_check, draw_overlay
 from mosaic_inset_mapper._geometry import Candidate, Result
+from mosaic_inset_mapper.config import LocateConfig
 
 
-def load_gray(path: Path) -> np.ndarray:
+def load_gray(path: Path, config: LocateConfig | None = None) -> np.ndarray:
     """Read any OpenCV-supported image as 8-bit grayscale."""
     raw = np.fromfile(path, np.uint8)
     image = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED) if raw.size else None
@@ -27,7 +28,8 @@ def load_gray(path: Path) -> np.ndarray:
     if image.dtype == np.uint8:
         return image
     values = np.nan_to_num(image.astype(np.float32))
-    low, high = np.percentile(values, (0.1, 99.9))
+    conversion = (config or LocateConfig()).conversion
+    low, high = np.percentile(values, conversion.percentiles)
     stretched = (values - low) / max(float(high - low), 1e-6) * 254 + 1
     # Zero marks empty mosaic, so it must survive the stretch.
     return np.where(values == 0, 0, np.clip(stretched, 1, 255)).astype(np.uint8)
@@ -51,6 +53,7 @@ def write_outputs(
     mosaic: np.ndarray,
     result: Result,
     inputs: dict[str, object],
+    config: LocateConfig,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     location: dict[str, object] = dict.fromkeys(
@@ -70,7 +73,7 @@ def write_outputs(
     write_png(out_dir / "overlay.png", draw_overlay(mosaic, result))
     check = out_dir / "check.png"
     if result.best is not None:
-        write_png(check, draw_check(subset, mosaic, result))
+        write_png(check, draw_check(subset, mosaic, result, config))
     else:
         check.unlink(missing_ok=True)
 

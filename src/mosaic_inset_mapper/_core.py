@@ -27,10 +27,15 @@ def locate(
         matching = replace(config.matching, scale_range=scale_range)
         config = replace(config, matching=matching)
     source, target = match_features(
-        subset, mosaic, config.preprocess, config.detection, config.matching
+        subset,
+        mosaic,
+        config.preprocess,
+        config.detection,
+        config.matching,
+        config.seed,
     )
     candidates = group_fits(
-        fit_candidates(source, target, config.matching, config.fitting),
+        fit_candidates(source, target, config.matching, config.fitting, config.seed),
         subset.shape,
         config.grouping,
     )
@@ -43,7 +48,8 @@ def locate(
             config.fitting,
             config.scoring,
         )
-    candidates.sort(key=lambda c: -c.scores["features"] * (0.1 + c.scores["blocks"]))
+    offset = config.scoring.rank_block_offset
+    candidates.sort(key=lambda c: -c.scores["features"] * (offset + c.scores["blocks"]))
     same_place = (
         config.grouping.same_place_max_rotation_deg,
         config.grouping.same_place_max_scale_ratio,
