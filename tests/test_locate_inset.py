@@ -1,21 +1,16 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["numpy", "opencv-python-headless", "pytest"]
-# ///
-"""Synthetic tests: `uv run test_locate_inset.py`."""
+"""Tests on synthetic images."""
 
 from __future__ import annotations
 
 import json
 import math
-import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-import locate_inset as li
+from mosaic_inset_mapper import locate_inset as li
 
 SUBSET_SIZE = (800, 640)  # width, height
 MOSAIC_SIZE = 1500
@@ -175,7 +170,3 @@ def test_command_line_outputs(rock: np.ndarray, tmp_path: Path) -> None:
 
     with pytest.raises(SystemExit):
         li.main([*paths, "--out-dir", str(source)])
-
-
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-q", "--tb=short"]))

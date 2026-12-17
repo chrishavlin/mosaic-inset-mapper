@@ -1,11 +1,4 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["numpy", "opencv-python-headless"]
-# ///
-"""Find where a subset image sits inside a mosaic of the same modality.
-
-uv run locate_inset.py SUBSET MOSAIC --out-dir out/sample
-"""
+"""Find where a subset image sits inside a mosaic of the same modality."""
 
 from __future__ import annotations
 
