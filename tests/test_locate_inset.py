@@ -10,7 +10,10 @@ import cv2
 import numpy as np
 import pytest
 
-from mosaic_inset_mapper import locate_inset as li
+from mosaic_inset_mapper import Result, locate
+from mosaic_inset_mapper._cli import main
+from mosaic_inset_mapper._drawing import describe_warp
+from mosaic_inset_mapper._geometry import Fit, outline
 
 SUBSET_SIZE = (800, 640)  # width, height
 MOSAIC_SIZE = 1500
@@ -69,11 +72,11 @@ def add_noise(image: np.ndarray, sigma: float, seed: int) -> np.ndarray:
     return np.clip(image + noise, 1, 255).astype(np.uint8)
 
 
-def corner_error(result: li.Result, transform: np.ndarray) -> float:
-    assert result.best is not None
-    corners = li.outline(SUBSET_SIZE[::-1])
+def corner_error(result: Result, transform: np.ndarray) -> float:
+    assert result.corners is not None
+    corners = outline(SUBSET_SIZE[::-1])
     expected = corners @ transform[:, :2].T + transform[:, 2]
-    return float(np.linalg.norm(result.best.corners - expected, axis=1).max())
+    return float(np.linalg.norm(result.corners - expected, axis=1).max())
 
 
 @pytest.fixture(scope="module")
@@ -87,12 +90,12 @@ def test_recovers_known_position(
     rock: np.ndarray, rotation: float, scale: float
 ) -> None:
     transform = true_transform(rotation, scale)
-    result = li.locate(cut_subset(rock, transform), shrink(rock))
+    result = locate(cut_subset(rock, transform), shrink(rock))
     assert result.status == "matched"
     assert corner_error(result, transform) < 4
-    assert result.best is not None
-    assert result.best.best.scale == pytest.approx(scale, rel=0.02)
-    turn = (result.best.best.rotation_deg - rotation + 180) % 360 - 180
+    assert result.scale == pytest.approx(scale, rel=0.02)
+    assert result.rotation_deg is not None
+    turn = (result.rotation_deg - rotation + 180) % 360 - 180
     assert abs(turn) < 1
 
 
@@ -113,32 +116,32 @@ def test_survives_seams_noise_and_shifted_tile(
     mosaic[:, seam:] = moved[:, seam:]
     mosaic[:y] *= 0.7
     mosaic[:, seam:] += 35
-    result = li.locate(subset, add_noise(mosaic, 5, seed=3))
+    result = locate(subset, add_noise(mosaic, 5, seed=3))
     assert result.status == "matched"
-    assert result.best is not None
+    assert result.tile_shifts is not None
     moved_transform = transform.copy()
     moved_transform[:, 2] += shift
     errors = [corner_error(result, t) for t in (transform, moved_transform)]
     assert min(errors) < 8
-    observed = [np.abs(np.abs(s) - np.abs(shift)).max() for s in result.best.shifts]
+    observed = [np.abs(np.abs(s) - np.abs(shift)).max() for s in result.tile_shifts]
     assert min(observed, default=math.inf) < 6
 
 
 @pytest.mark.parametrize("seed", [11, 12, 13])
 def test_absent_subset_is_not_found(rock: np.ndarray, seed: int) -> None:
     subset = cut_subset(make_rock(seed), true_transform(20, 0.45))
-    assert li.locate(subset, shrink(rock)).status == "not_found"
+    assert locate(subset, shrink(rock)).status == "not_found"
 
 
 def test_blank_images_are_not_found(rock: np.ndarray) -> None:
     blank = np.zeros((300, 400), np.uint8)
     for subset, mosaic in ((blank, shrink(rock)), (shrink(rock), blank)):
-        assert li.locate(subset, mosaic).status == "not_found"
+        assert locate(subset, mosaic).status == "not_found"
 
 
 def test_scale_range_excludes_true_scale(rock: np.ndarray) -> None:
     subset = cut_subset(rock, true_transform(0, 0.5))
-    result = li.locate(subset, shrink(rock), (0.1, 0.25))
+    result = locate(subset, shrink(rock), (0.1, 0.25))
     assert result.status == "not_found"
 
 
@@ -150,8 +153,8 @@ def test_scale_range_excludes_true_scale(rock: np.ndarray) -> None:
     ],
 )
 def test_describes_warp(rotation: float, scale: float, expected: str) -> None:
-    fit = li.Fit(true_transform(rotation, scale), np.empty((0, 2)))
-    assert li.describe_warp(fit) == expected
+    fit = Fit(true_transform(rotation, scale), np.empty((0, 2)))
+    assert describe_warp(fit) == expected
 
 
 def test_command_line_outputs(rock: np.ndarray, tmp_path: Path) -> None:
@@ -161,7 +164,7 @@ def test_command_line_outputs(rock: np.ndarray, tmp_path: Path) -> None:
     paths = [str(source / "subset.tif"), str(source / "mosaic.png")]
     cv2.imwrite(paths[0], cut_subset(rock, transform).astype(np.uint16) * 200)
     cv2.imwrite(paths[1], cv2.cvtColor(shrink(rock), cv2.COLOR_GRAY2BGR))
-    assert li.main([*paths, "--out-dir", str(out), "--scale-range", "0.4", "0.6"]) == 0
+    assert main([*paths, "--out-dir", str(out), "--scale-range", "0.4", "0.6"]) == 0
     report = json.loads((out / "result.json").read_text())
     assert report["status"] == "matched"
     assert np.allclose(report["transform"], transform, atol=3)
@@ -169,4 +172,4 @@ def test_command_line_outputs(rock: np.ndarray, tmp_path: Path) -> None:
     assert (out / "check.png").exists()
 
     with pytest.raises(SystemExit):
-        li.main([*paths, "--out-dir", str(source)])
+        main([*paths, "--out-dir", str(source)])

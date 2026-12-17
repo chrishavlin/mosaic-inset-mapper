@@ -22,11 +22,11 @@ from mosaic_inset_mapper import (
     PreprocessConfig,
     ScoringConfig,
     Thresholds,
+    load_gray,
     locate,
 )
 from mosaic_inset_mapper._drawing import stretch_contrast
 from mosaic_inset_mapper._preprocess import content_mask, normalize
-from mosaic_inset_mapper.locate_inset import load_gray
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "docs" / "example"
 THRESHOLDS = {"features": 1, "spread": 0.5, "blocks": 0.5, "margin": 1}
@@ -261,5 +261,5 @@ def test_same_seed_gives_equal_transforms(
 ) -> None:
     config = LocateConfig(seed=7)
     first, second = (locate(*pair, config=config) for _ in range(2))
-    assert first.best is not None and second.best is not None
-    np.testing.assert_array_equal(first.best.best.transform, second.best.best.transform)
+    assert first.transform is not None and second.transform is not None
+    np.testing.assert_array_equal(first.transform, second.transform)

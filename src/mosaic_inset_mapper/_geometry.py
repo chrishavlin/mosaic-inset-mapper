@@ -30,7 +30,7 @@ class Fit:
 
 
 @dataclass
-class Candidate:
+class FitGroup:
     """Fits that agree on rotation and scale and differ by a small shift."""
 
     fits: list[Fit]
@@ -41,16 +41,6 @@ class Candidate:
     @property
     def best(self) -> Fit:
         return self.fits[0]
-
-
-@dataclass
-class Result:
-    status: str
-    candidates: list[Candidate]
-
-    @property
-    def best(self) -> Candidate | None:
-        return self.candidates[0] if self.candidates else None
 
 
 def outline(shape: tuple[int, ...]) -> np.ndarray:

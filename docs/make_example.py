@@ -8,7 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from mosaic_inset_mapper import locate_inset
+from mosaic_inset_mapper._cli import main as run_cli
+from mosaic_inset_mapper._io import write_png
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
@@ -51,13 +52,11 @@ def main() -> int:
     rock = make_rock(1, MOSAIC_SIZE)
     subset = cut_subset(rock, true_transform(ROTATION_DEG, SCALE))
     subset_path, mosaic_path = EXAMPLE / "subset.png", EXAMPLE / "mosaic.png"
-    locate_inset.write_png(subset_path, add_noise(subset, 4, seed=2))
-    locate_inset.write_png(mosaic_path, make_mosaic(shrink(rock), seed=3))
+    write_png(subset_path, add_noise(subset, 4, seed=2))
+    write_png(mosaic_path, make_mosaic(shrink(rock), seed=3))
 
     output = EXAMPLE / "output"
-    code = locate_inset.main(
-        [str(subset_path), str(mosaic_path), "--out-dir", str(output)]
-    )
+    code = run_cli([str(subset_path), str(mosaic_path), "--out-dir", str(output)])
     if code:
         return code
     # Keep machine-specific absolute paths out of the committed example.

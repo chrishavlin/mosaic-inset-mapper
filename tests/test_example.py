@@ -8,8 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mosaic_inset_mapper import locate
-from mosaic_inset_mapper.locate_inset import load_gray
+from mosaic_inset_mapper import load_gray, locate
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "docs" / "example"
 
@@ -21,16 +20,16 @@ def test_example_matches_committed_result() -> None:
     )
 
     assert result.status == expected["status"]
-    assert result.best is not None
-    fit = result.best.best
-    np.testing.assert_allclose(result.best.corners, expected["corners"], atol=2)
+    assert result.corners is not None
+    fit = result
+    np.testing.assert_allclose(result.corners, expected["corners"], atol=2)
     assert fit.rotation_deg == pytest.approx(expected["rotation_deg"], abs=0.3)
     assert fit.scale == pytest.approx(expected["scale"], rel=0.01)
     transform = np.array(expected["transform"])
     np.testing.assert_allclose(fit.transform[:, :2], transform[:, :2], atol=0.005)
     np.testing.assert_allclose(fit.transform[:, 2], transform[:, 2], atol=2)
 
-    scores, pinned = result.best.scores, expected["scores"]
+    scores, pinned = result.scores, expected["scores"]
     assert scores.keys() == pinned.keys()
     assert scores["features"] == pytest.approx(pinned["features"], rel=0.1)
     assert scores["spread"] == pytest.approx(pinned["spread"], abs=0.1)

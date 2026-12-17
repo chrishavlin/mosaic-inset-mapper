@@ -27,8 +27,8 @@ subset = cv2.imread("subset.png", cv2.IMREAD_GRAYSCALE)
 mosaic = cv2.imread("mosaic.png", cv2.IMREAD_GRAYSCALE)
 result = locate(subset, mosaic)
 print(result.status)
-if result.best is not None:
-    print(result.best.corners)
+if result.corners is not None:
+    print(result.corners)
 ```
 
 Or from the command line, which also writes the files shown below:

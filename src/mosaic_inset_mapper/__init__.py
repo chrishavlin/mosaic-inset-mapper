@@ -1,7 +1,9 @@
 """Find where a subset image sits inside a mosaic of the same modality."""
 
 from mosaic_inset_mapper._core import locate
-from mosaic_inset_mapper._geometry import Result
+from mosaic_inset_mapper._drawing import draw_check, draw_overlay
+from mosaic_inset_mapper._io import load_gray, to_gray8
+from mosaic_inset_mapper._result import Candidate, Result
 from mosaic_inset_mapper.config import (
     ConversionConfig,
     DecisionConfig,
@@ -17,6 +19,7 @@ from mosaic_inset_mapper.config import (
 )
 
 __all__ = [
+    "Candidate",
     "ConversionConfig",
     "DecisionConfig",
     "DetectionConfig",
@@ -29,5 +32,9 @@ __all__ = [
     "Result",
     "ScoringConfig",
     "Thresholds",
+    "draw_check",
+    "draw_overlay",
+    "load_gray",
     "locate",
+    "to_gray8",
 ]
