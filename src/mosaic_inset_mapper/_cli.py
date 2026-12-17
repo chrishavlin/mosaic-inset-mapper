@@ -7,7 +7,7 @@ from pathlib import Path
 
 from mosaic_inset_mapper._core import locate
 from mosaic_inset_mapper._io import load_gray, write_outputs
-from mosaic_inset_mapper.config import MatchingConfig
+from mosaic_inset_mapper.config import LocateConfig, MatchingConfig
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -39,18 +39,20 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     scale_range = tuple(args.scale_range) if args.scale_range else None
+    config = LocateConfig()
     try:
-        subset, mosaic = load_gray(args.subset), load_gray(args.mosaic)
+        subset = load_gray(args.subset, config)
+        mosaic = load_gray(args.mosaic, config)
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    result = locate(subset, mosaic, scale_range)
+    result = locate(subset, mosaic, scale_range, config=config)
     inputs = {
         "subset": str(args.subset.resolve()),
         "mosaic": str(args.mosaic.resolve()),
-        "scale_range": scale_range or MatchingConfig().scale_range,
+        "scale_range": scale_range or config.matching.scale_range,
     }
-    write_outputs(args.out_dir, subset, mosaic, result, inputs)
+    write_outputs(args.out_dir, subset, mosaic, result, inputs, config)
     print(f"{result.status}: {args.out_dir / 'result.json'}")
     return 0
 

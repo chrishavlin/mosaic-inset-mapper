@@ -3,8 +3,10 @@
 from mosaic_inset_mapper._core import locate
 from mosaic_inset_mapper._geometry import Result
 from mosaic_inset_mapper.config import (
+    ConversionConfig,
     DecisionConfig,
     DetectionConfig,
+    DisplayConfig,
     FittingConfig,
     GroupingConfig,
     LocateConfig,
@@ -15,8 +17,10 @@ from mosaic_inset_mapper.config import (
 )
 
 __all__ = [
+    "ConversionConfig",
     "DecisionConfig",
     "DetectionConfig",
+    "DisplayConfig",
     "FittingConfig",
     "GroupingConfig",
     "LocateConfig",

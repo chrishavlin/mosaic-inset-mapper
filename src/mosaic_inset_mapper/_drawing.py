@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 from mosaic_inset_mapper._geometry import Fit, Result, warp_to_subset
+from mosaic_inset_mapper.config import DisplayConfig, LocateConfig
 
 STATUS_COLOR = {
     "matched": (0, 255, 0),
@@ -28,9 +29,11 @@ def draw_overlay(mosaic: np.ndarray, result: Result) -> np.ndarray:
     return canvas
 
 
-def stretch_contrast(image: np.ndarray) -> tuple[np.ndarray, str]:
-    """Spread the 0.5-99.5 percentile range over 0-255, and say so."""
-    low, high = np.percentile(image, (0.5, 99.5))
+def stretch_contrast(
+    image: np.ndarray, config: DisplayConfig
+) -> tuple[np.ndarray, str]:
+    """Spread the range between two percentiles over 0-255, and say so."""
+    low, high = np.percentile(image, config.percentiles)
     stretched = (image.astype(np.float32) - low) / max(float(high - low), 1) * 255
     note = f"contrast stretched: gray {low:.0f}-{high:.0f} shown as 0-255"
     return np.clip(stretched, 0, 255).astype(np.uint8), note
@@ -63,13 +66,19 @@ def draw_panel(
     return np.vstack([caption, bar, cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)])
 
 
-def draw_check(subset: np.ndarray, mosaic: np.ndarray, result: Result) -> np.ndarray:
+def draw_check(
+    subset: np.ndarray,
+    mosaic: np.ndarray,
+    result: Result,
+    config: LocateConfig | None = None,
+) -> np.ndarray:
     """Subset (left) beside the best candidate's mosaic patch (right)."""
     assert result.best is not None
+    display = (config or LocateConfig()).display
     fit = result.best.best
     patch = warp_to_subset(mosaic, fit, subset.shape[::-1], 1.0)
-    left, left_note = stretch_contrast(subset)
-    right, right_note = stretch_contrast(patch)
+    left, left_note = stretch_contrast(subset, display)
+    right, right_note = stretch_contrast(patch, display)
     label = "best rejected candidate" if result.status == "not_found" else "mosaic"
     color = STATUS_COLOR[result.status]
     panels = [

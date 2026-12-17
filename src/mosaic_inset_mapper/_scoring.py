@@ -55,8 +55,9 @@ def block_correlations(
     patch = warp_to_subset(mosaic, fit, (width, height), factor)
     small_mask = content_mask(small, preprocess)
     patch_mask = content_mask(patch, preprocess)
-    left = cv2.GaussianBlur(normalize(small, small_mask, preprocess), (0, 0), 1.0)
-    right = cv2.GaussianBlur(normalize(patch, patch_mask, preprocess), (0, 0), 1.0)
+    sigma = scoring.block_blur_sigma
+    left = cv2.GaussianBlur(normalize(small, small_mask, preprocess), (0, 0), sigma)
+    right = cv2.GaussianBlur(normalize(patch, patch_mask, preprocess), (0, 0), sigma)
 
     columns, rows = scoring.block_grid
     xs = np.linspace(0, width, columns + 1).astype(int)
@@ -67,9 +68,13 @@ def block_correlations(
         for column in range(columns):
             y0, y1, x0, x1 = ys[row], ys[row + 1], xs[column], xs[column + 1]
             block = left[y0:y1, x0:x1]
-            if min(block.shape) < 8 or block.std() < scoring.block_min_std:
+            if (
+                min(block.shape) < scoring.block_min_size
+                or block.std() < scoring.block_min_std
+            ):
                 continue
-            if (small_mask[y0:y1, x0:x1] > 0).mean() < 0.5:
+            valid = (small_mask[y0:y1, x0:x1] > 0).mean()
+            if valid < scoring.block_min_valid_fraction:
                 continue
             area = right[max(0, y0 - pad) : y1 + pad, max(0, x0 - pad) : x1 + pad]
             found = cv2.matchTemplate(area, block, cv2.TM_CCOEFF_NORMED)

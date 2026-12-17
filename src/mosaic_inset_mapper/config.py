@@ -61,6 +61,16 @@ def _check_pair(
     _check(config, name, convert_pair, valid, rule)
 
 
+def _check_percentiles(config: object, name: str) -> None:
+    _check_pair(
+        config,
+        name,
+        _to_float,
+        lambda v: 0 <= v[0] < v[1] <= 100,
+        "(low, high) with 0 <= low < high <= 100",
+    )
+
+
 def _check_type(config: object, name: str, expected: type) -> None:
     value = getattr(config, name)
     if not isinstance(value, expected):
@@ -71,20 +81,30 @@ def _check_type(config: object, name: str, expected: type) -> None:
 class PreprocessConfig:
     norm_sigma: float = 20.0
     border_margin: int = 8
+    empty_area_size: int = 25  # side of the smallest black square treated as empty
+    std_floor: float = 1.0  # gray levels
+    std_floor_fraction: float = 0.5  # of the typical local standard deviation
+    clip_limit: float = 4.0  # in normalized units
 
     def __post_init__(self) -> None:
         _check(self, "norm_sigma", _to_float, lambda v: v > 0, "> 0")
         _check(self, "border_margin", _to_int, lambda v: v >= 0, ">= 0")
+        _check(self, "empty_area_size", _to_int, lambda v: v >= 1, ">= 1")
+        _check(self, "std_floor", _to_float, lambda v: v > 0, "> 0")
+        _check(self, "std_floor_fraction", _to_float, lambda v: v >= 0, ">= 0")
+        _check(self, "clip_limit", _to_float, lambda v: v > 0, "> 0")
 
 
 @dataclass(frozen=True, kw_only=True)
 class DetectionConfig:
     tile_size: int = 2048
     tile_overlap: int = 128
+    contrast_threshold: float = 0.02
 
     def __post_init__(self) -> None:
         _check(self, "tile_size", _to_int, lambda v: v >= 1, ">= 1")
         _check(self, "tile_overlap", _to_int, lambda v: v >= 0, ">= 0")
+        _check(self, "contrast_threshold", _to_float, lambda v: v > 0, "> 0")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -92,6 +112,8 @@ class MatchingConfig:
     scale_range: tuple[float, float] = (0.1, 1.5)  # mosaic pixels per subset pixel
     scale_step: float = math.sqrt(2)
     ratio_test: float = 0.85
+    flann_trees: int = 4
+    flann_checks: int = 128
 
     def __post_init__(self) -> None:
         _check_pair(
@@ -103,6 +125,8 @@ class MatchingConfig:
         )
         _check(self, "scale_step", _to_float, lambda v: v > 1, "> 1")
         _check(self, "ratio_test", _to_float, lambda v: 0 < v <= 1, "in (0, 1]")
+        _check(self, "flann_trees", _to_int, lambda v: v >= 1, ">= 1")
+        _check(self, "flann_checks", _to_int, lambda v: v >= 1, ">= 1")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -111,12 +135,16 @@ class FittingConfig:
     ransac_iters: int = 20000
     min_matches: int = 5
     max_candidates: int = 5
+    ransac_confidence: float = 0.9999
+    attempts_per_candidate: int = 4
 
     def __post_init__(self) -> None:
         _check(self, "ransac_tol", _to_float, lambda v: v > 0, "> 0")
         _check(self, "ransac_iters", _to_int, lambda v: v >= 1, ">= 1")
         _check(self, "min_matches", _to_int, lambda v: v >= 2, ">= 2")
         _check(self, "max_candidates", _to_int, lambda v: v >= 1, ">= 1")
+        _check(self, "ransac_confidence", _to_float, lambda v: 0 < v < 1, "in (0, 1)")
+        _check(self, "attempts_per_candidate", _to_int, lambda v: v >= 1, ">= 1")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -145,6 +173,10 @@ class ScoringConfig:
     block_min_corr: float = 0.5
     min_usable_blocks: int = 10
     spread_grid: tuple[int, int] = (4, 4)  # columns, rows
+    block_blur_sigma: float = 1.0  # in pixels of the compared blocks
+    block_min_size: int = 8  # in pixels of the compared blocks
+    block_min_valid_fraction: float = 0.5
+    rank_block_offset: float = 0.1  # added to the block score when ranking
 
     def __post_init__(self) -> None:
         for name in ("block_grid", "spread_grid"):
@@ -153,6 +185,11 @@ class ScoringConfig:
         _check(self, "block_min_std", _to_float, lambda v: v >= 0, ">= 0")
         _check(self, "block_min_corr", _to_float, lambda v: -1 <= v <= 1, "in [-1, 1]")
         _check(self, "min_usable_blocks", _to_int, lambda v: v >= 1, ">= 1")
+        _check(self, "block_blur_sigma", _to_float, lambda v: v > 0, "> 0")
+        _check(self, "block_min_size", _to_int, lambda v: v >= 1, ">= 1")
+        name = "block_min_valid_fraction"
+        _check(self, name, _to_float, lambda v: 0 <= v <= 1, "in [0, 1]")
+        _check(self, "rank_block_offset", _to_float, lambda v: v >= 0, ">= 0")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -184,6 +221,26 @@ class DecisionConfig:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ConversionConfig:
+    """How images that are not 8-bit are reduced to 8 bits."""
+
+    percentiles: tuple[float, float] = (0.1, 99.9)
+
+    def __post_init__(self) -> None:
+        _check_percentiles(self, "percentiles")
+
+
+@dataclass(frozen=True, kw_only=True)
+class DisplayConfig:
+    """Appearance of the check image; does not affect the result."""
+
+    percentiles: tuple[float, float] = (0.5, 99.5)
+
+    def __post_init__(self) -> None:
+        _check_percentiles(self, "percentiles")
+
+
+@dataclass(frozen=True, kw_only=True)
 class LocateConfig:
     preprocess: PreprocessConfig = PreprocessConfig()
     detection: DetectionConfig = DetectionConfig()
@@ -192,6 +249,9 @@ class LocateConfig:
     grouping: GroupingConfig = GroupingConfig()
     scoring: ScoringConfig = ScoringConfig()
     decision: DecisionConfig = DecisionConfig()
+    conversion: ConversionConfig = ConversionConfig()
+    display: DisplayConfig = DisplayConfig()
+    seed: int = 0  # for OpenCV's random number generator
 
     def __post_init__(self) -> None:
         _check_type(self, "preprocess", PreprocessConfig)
@@ -201,3 +261,7 @@ class LocateConfig:
         _check_type(self, "grouping", GroupingConfig)
         _check_type(self, "scoring", ScoringConfig)
         _check_type(self, "decision", DecisionConfig)
+        _check_type(self, "conversion", ConversionConfig)
+        _check_type(self, "display", DisplayConfig)
+        rule = "a signed 32-bit integer"
+        _check(self, "seed", _to_int, lambda v: -(2**31) <= v < 2**31, rule)

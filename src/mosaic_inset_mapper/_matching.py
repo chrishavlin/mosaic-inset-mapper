@@ -16,11 +16,15 @@ from mosaic_inset_mapper.config import (
 
 
 def detect(
-    normalized: np.ndarray, mask: np.ndarray, config: DetectionConfig
+    normalized: np.ndarray,
+    mask: np.ndarray,
+    preprocess: PreprocessConfig,
+    config: DetectionConfig,
 ) -> tuple[np.ndarray, np.ndarray]:
     """SIFT positions and RootSIFT descriptors, tile by tile to bound memory."""
-    image = np.clip(normalized * 32 + 128, 0, 255).astype(np.uint8)
-    sift = cv2.SIFT_create(contrastThreshold=0.02)
+    gain = 128 / preprocess.clip_limit  # the clipped range fills 0-255
+    image = np.clip(normalized * gain + 128, 0, 255).astype(np.uint8)
+    sift = cv2.SIFT_create(contrastThreshold=config.contrast_threshold)
     height, width = image.shape
     size, overlap = config.tile_size, config.tile_overlap
     positions, descriptors = [], []
@@ -62,17 +66,21 @@ def match_features(
     preprocess: PreprocessConfig,
     detection: DetectionConfig,
     matching: MatchingConfig,
+    seed: int,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Putative matches as paired (subset, mosaic) pixel positions."""
     empty = np.empty((0, 2), np.float32)
     mosaic_mask = content_mask(mosaic, preprocess)
     mosaic_xy, mosaic_desc = detect(
-        normalize(mosaic, mosaic_mask, preprocess), mosaic_mask, detection
+        normalize(mosaic, mosaic_mask, preprocess), mosaic_mask, preprocess, detection
     )
     if len(mosaic_xy) < 2:
         return empty, empty
-    cv2.setRNGSeed(0)
-    matcher = cv2.FlannBasedMatcher({"algorithm": 1, "trees": 4}, {"checks": 128})
+    cv2.setRNGSeed(seed)
+    matcher = cv2.FlannBasedMatcher(
+        {"algorithm": 1, "trees": matching.flann_trees},
+        {"checks": matching.flann_checks},
+    )
     matcher.add([mosaic_desc])
     matcher.train()
 
@@ -81,7 +89,7 @@ def match_features(
         small = resize_by(subset, factor)
         small_mask = content_mask(small, preprocess)
         xy, desc = detect(
-            normalize(small, small_mask, preprocess), small_mask, detection
+            normalize(small, small_mask, preprocess), small_mask, preprocess, detection
         )
         if not len(xy):
             continue
@@ -101,12 +109,13 @@ def fit_candidates(
     target: np.ndarray,
     matching: MatchingConfig,
     fitting: FittingConfig,
+    seed: int,
 ) -> list[Fit]:
     """Peel off up to `max_candidates` similarity fits, strongest first."""
     low, high = matching.scale_range
     fits: list[Fit] = []
-    cv2.setRNGSeed(0)
-    for _ in range(4 * fitting.max_candidates):
+    cv2.setRNGSeed(seed)
+    for _ in range(fitting.attempts_per_candidate * fitting.max_candidates):
         if len(fits) == fitting.max_candidates or len(source) < fitting.min_matches:
             break
         transform, inliers = cv2.estimateAffinePartial2D(
@@ -115,7 +124,7 @@ def fit_candidates(
             method=cv2.RANSAC,
             ransacReprojThreshold=fitting.ransac_tol,
             maxIters=fitting.ransac_iters,
-            confidence=0.9999,
+            confidence=fitting.ransac_confidence,
         )
         if transform is None:
             break
