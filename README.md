@@ -76,6 +76,37 @@ It takes the same `scale_range` and `config` as `locate`, and gives the same
 results. Subsets are taken from the iterable one at a time, so with a generator
 they are not all in memory at once.
 
+### Faster two-pass search
+
+Most of a match is spent preparing the full-resolution mosaic. With
+`coarse_to_fine=True`, `locate` and `locate_many` first find the rough location
+in a shrunken mosaic, then refine it on a crop of the full-resolution mosaic
+around that location:
+
+```python
+result = locate(subset, mosaic, coarse_to_fine=True)
+```
+
+If either pass does not return `matched`, the normal full-resolution search runs
+and its result is returned. With `fallback=False` the result is `not_found`
+instead, with no candidates, and the full-resolution mosaic is never prepared.
+`fallback=False` without `coarse_to_fine=True` raises `ValueError`. The default
+is the normal search.
+
+The scores come from the second pass. In particular `margin` is computed on the
+crop, so it only compares rivals near the match. Coordinates are in full-mosaic
+pixels. In `locate_many` the shrunken mosaic is prepared once, and the full one
+only if a subset needs the fallback.
+
+The settings are in the `coarse` table of the
+[configuration reference](https://github.com/chrishavlin/mosaic-inset-mapper/blob/main/docs/configuration.md):
+
+- `coarse.shrink` (0.5): factor by which the first pass shrinks the mosaic.
+- `coarse.crop_margin` (0.5): margin around the first pass's bounding box, as a
+  fraction of its larger side.
+- `coarse.scale_tolerance` (1.25): the second pass searches scales within this
+  factor of the first pass's scale.
+
 ### The result
 
 - `status`: `matched`, `review` (plausible, check it by eye) or `not_found`.
@@ -198,6 +229,10 @@ then 2. An unreadable mosaic stops the run.
 
 `--no-overlay` writes no `overlay.png`, for one subset or several, and removes an
 existing one from the output folder.
+
+`--coarse-to-fine` uses the faster two-pass search described under Python. If it
+fails, the full-resolution search runs; add `--no-fallback` to get `not_found`
+instead. `--no-fallback` alone is a usage error.
 
 To narrow the scale range:
 

@@ -87,6 +87,7 @@ def test_defaults() -> None:
         },
         "conversion": {"percentiles": (0.1, 99.9)},
         "display": {"percentiles": (0.5, 99.5)},
+        "coarse": {"shrink": 0.5, "crop_margin": 0.5, "scale_tolerance": 1.25},
         "seed": 0,
     }
 
