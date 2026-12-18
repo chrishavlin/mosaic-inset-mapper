@@ -12,11 +12,10 @@ subsets taken from them.
 
 ## Install
 
-Requires Python 3.11 or newer. The package is not on PyPI yet, so install it from
-GitHub:
+Requires Python 3.11 or newer.
 
 ```shell
-pip install git+https://github.com/chrishavlin/mosaic-inset-mapper
+pip install mosaic-inset-mapper
 ```
 
 ## Python
