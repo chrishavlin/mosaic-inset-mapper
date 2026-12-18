@@ -170,6 +170,16 @@ result is `not_found`. Raising a threshold makes its status harder to reach.
 | --- | --- | --- |
 | `display.percentiles` | `[0.5, 99.5]` | Percentiles stretched to 0-255 in the check image. Does not affect the result. |
 
+### `coarse`
+
+Used only with `coarse_to_fine=True` (`--coarse-to-fine`).
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `coarse.shrink` | `0.5` | Factor by which the first pass shrinks the mosaic, in (0, 1). |
+| `coarse.crop_margin` | `0.5` | Margin added on each side of the first pass's bounding box before cropping, as a fraction of the box's larger side. |
+| `coarse.scale_tolerance` | `1.25` | The second pass searches scales from `s / scale_tolerance` to `s * scale_tolerance`, where `s` is the first pass's scale in full-mosaic pixels. Must be above 1. |
+
 ### `seed`
 
 | Key | Default | What it does |

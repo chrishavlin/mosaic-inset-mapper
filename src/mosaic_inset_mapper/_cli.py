@@ -66,7 +66,7 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, LocateConfig
     parser = argparse.ArgumentParser(
         description="Locate subset images in a mosaic.",
         usage="%(prog)s SUBSET [SUBSET ...] MOSAIC --out-dir DIR [--no-overlay] "
-        "[options]",
+        "[--coarse-to-fine [--no-fallback]] [options]",
     )
     # Optional only so that --dump-config works without them.
     parser.add_argument(
@@ -106,6 +106,17 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, LocateConfig
         ),
     )
     parser.add_argument(
+        "--coarse-to-fine",
+        action="store_true",
+        help="faster two-pass search: a shrunken mosaic, then a full-resolution crop",
+    )
+    parser.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help="with --coarse-to-fine, report not_found instead of searching the "
+        "full mosaic when the two-pass search fails",
+    )
+    parser.add_argument(
         "--dump-config",
         action="store_true",
         help="print the settings as TOML and exit",
@@ -121,6 +132,8 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, LocateConfig
         config = _build_config(args.config, args.overrides, args.scale_range)
     except (TypeError, ValueError) as error:
         parser.error(str(error))
+    if args.no_fallback and not args.coarse_to_fine:
+        parser.error("--no-fallback requires --coarse-to-fine")
     # A single path is a subset with the mosaic missing.
     paths = args.images
     args.subsets = paths[:-1] if len(paths) > 1 else paths
@@ -188,7 +201,13 @@ def _run(args: argparse.Namespace, config: LocateConfig) -> int:
 
     results: list[Result] = []
     labels: list[str] = []
-    for result in locate_many(load_subsets(), mosaic, config=config):
+    for result in locate_many(
+        load_subsets(),
+        mosaic,
+        config=config,
+        coarse_to_fine=args.coarse_to_fine,
+        fallback=not args.no_fallback,
+    ):
         path, subset = loaded.pop()
         folder = _result_dir(args.out_dir, path, args.subsets)
         inputs = {

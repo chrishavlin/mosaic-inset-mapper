@@ -310,6 +310,20 @@ class DisplayConfig:
 
 
 @dataclass(frozen=True, kw_only=True)
+class CoarseConfig:
+    """The optional two-pass search: a shrunken mosaic, then a full-resolution crop."""
+
+    shrink: float = 0.5  # factor applied to the mosaic in the first pass
+    crop_margin: float = 0.5  # on each side, as a fraction of the larger box side
+    scale_tolerance: float = 1.25  # second pass scale is within this factor
+
+    def __post_init__(self) -> None:
+        _check(self, "shrink", _to_float, lambda v: 0 < v < 1, "in (0, 1)")
+        _check(self, "crop_margin", _to_float, lambda v: v >= 0, ">= 0")
+        _check(self, "scale_tolerance", _to_float, lambda v: v > 1, "> 1")
+
+
+@dataclass(frozen=True, kw_only=True)
 class LocateConfig:
     """All the settings of a run; every value has a default."""
 
@@ -322,6 +336,7 @@ class LocateConfig:
     decision: DecisionConfig = DecisionConfig()
     conversion: ConversionConfig = ConversionConfig()
     display: DisplayConfig = DisplayConfig()
+    coarse: CoarseConfig = CoarseConfig()
     seed: int = 0  # for OpenCV's random number generator
 
     def __post_init__(self) -> None:
@@ -334,6 +349,7 @@ class LocateConfig:
         _check_type(self, "decision", DecisionConfig)
         _check_type(self, "conversion", ConversionConfig)
         _check_type(self, "display", DisplayConfig)
+        _check_type(self, "coarse", CoarseConfig)
         rule = "a signed 32-bit integer"
         _check(self, "seed", _to_int, lambda v: -(2**31) <= v < 2**31, rule)
 
