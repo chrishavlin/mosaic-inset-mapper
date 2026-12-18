@@ -2,7 +2,8 @@
 
 Pushing a `vX.Y.Z` tag runs [`release.yml`](../.github/workflows/release.yml), which
 builds the package, tests the built wheel and publishes to PyPI with trusted
-publishing, so there is no token to store.
+publishing, so there is no token to store. Once the upload succeeds, it also creates a
+draft GitHub release with the sdist and wheel attached.
 
 PyPI files cannot be replaced. If a release is wrong, fix it and release a new version.
 
@@ -49,3 +50,11 @@ PyPI files cannot be replaced. If a release is wrong, fix it and release a new v
    ```shell
    uv run --isolated --no-project --with mosaic-inset-mapper==X.Y.Z mosaic-inset-mapper --help
    ```
+6. Open the draft release for the tag on the
+   [Releases page](https://github.com/chrishavlin/mosaic-inset-mapper/releases), edit
+   the generated notes if needed, and publish it. The notes list the merged PRs since
+   the previous tag; PRs by bot accounts are left out through
+   [`.github/release.yml`](../.github/release.yml).
+
+If the job is re-run after a draft exists, `gh release create` fails. Delete the draft
+and re-run, or add the files by hand with `gh release upload --clobber`.
