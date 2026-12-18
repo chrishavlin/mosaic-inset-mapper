@@ -1,5 +1,7 @@
 """Find where a subset image sits inside a mosaic of the same modality."""
 
+import logging
+
 from mosaic_inset_mapper._core import locate, locate_many
 from mosaic_inset_mapper._drawing import draw_check, draw_overlay
 from mosaic_inset_mapper._io import load_gray, to_gray8
@@ -17,6 +19,8 @@ from mosaic_inset_mapper.config import (
     ScoringConfig,
     Thresholds,
 )
+
+logging.getLogger("mosaic_inset_mapper").addHandler(logging.NullHandler())
 
 __all__ = [
     "Candidate",

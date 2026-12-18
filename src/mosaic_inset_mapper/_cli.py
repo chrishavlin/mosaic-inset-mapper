@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -13,7 +14,10 @@ from mosaic_inset_mapper._core import locate_many
 from mosaic_inset_mapper._drawing import draw_overlay
 from mosaic_inset_mapper._io import load_gray, write_png, write_result
 from mosaic_inset_mapper._result import Result
+from mosaic_inset_mapper._timing import timed
 from mosaic_inset_mapper.config import LocateConfig, MatchingConfig, _merge
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_override(text: str) -> tuple[str, object]:
@@ -66,7 +70,7 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, LocateConfig
     parser = argparse.ArgumentParser(
         description="Locate subset images in a mosaic.",
         usage="%(prog)s SUBSET [SUBSET ...] MOSAIC --out-dir DIR [--no-overlay] "
-        "[--coarse-to-fine [--no-fallback]] [options]",
+        "[--coarse-to-fine [--no-fallback]] [-v] [options]",
     )
     # Optional only so that --dump-config works without them.
     parser.add_argument(
@@ -115,6 +119,12 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, LocateConfig
         action="store_true",
         help="with --coarse-to-fine, report not_found instead of searching the "
         "full mosaic when the two-pass search fails",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="log per-stage timings to stderr",
     )
     parser.add_argument(
         "--dump-config",
@@ -174,9 +184,14 @@ def _check_outputs(
         parser.error("--out-dir must not be a folder that holds an input image")
 
 
+def _load(path: Path, config: LocateConfig, role: str) -> np.ndarray:
+    with timed(logger, "load", path=path.name, role=role):
+        return load_gray(path, config)
+
+
 def _run(args: argparse.Namespace, config: LocateConfig) -> int:
     try:
-        mosaic = load_gray(args.mosaic, config)
+        mosaic = _load(args.mosaic, config, "mosaic")
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -190,7 +205,7 @@ def _run(args: argparse.Namespace, config: LocateConfig) -> int:
     def load_subsets() -> Iterator[np.ndarray]:
         for path in args.subsets:
             try:
-                image = load_gray(path, config)
+                image = _load(path, config, "subset")
             except (OSError, ValueError) as error:
                 print(f"error: {error}", file=sys.stderr)
                 unreadable.append(path)
@@ -214,7 +229,8 @@ def _run(args: argparse.Namespace, config: LocateConfig) -> int:
             "subset": str(path.resolve()),
             "mosaic": str(args.mosaic.resolve()),
         }
-        write_result(folder, subset, mosaic, result, inputs, config)
+        with timed(logger, "write", path=path.name):
+            write_result(folder, subset, mosaic, result, inputs, config)
         del subset
         print(f"{result.status}: {folder / 'result.json'}")
         results.append(result)
@@ -222,8 +238,26 @@ def _run(args: argparse.Namespace, config: LocateConfig) -> int:
 
     if results and not args.no_overlay:
         shown = labels if len(args.subsets) > 1 else None
-        write_png(overlay, draw_overlay(mosaic, results, shown))
+        with timed(logger, "overlay"):
+            write_png(overlay, draw_overlay(mosaic, results, shown))
     return 2 if unreadable else 0
+
+
+def _enable_timings() -> logging.Handler:
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    package = logging.getLogger("mosaic_inset_mapper")
+    package.addHandler(handler)
+    package.setLevel(logging.INFO)
+    package.propagate = False
+    return handler
+
+
+def _disable_timings(handler: logging.Handler) -> None:
+    package = logging.getLogger("mosaic_inset_mapper")
+    package.removeHandler(handler)
+    package.setLevel(logging.NOTSET)
+    package.propagate = True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -231,7 +265,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.dump_config:
         print(config.to_toml(), end="")
         return 0
-    return _run(args, config)
+    handler = _enable_timings() if args.verbose else None
+    try:
+        with timed(logger, "run", subsets=len(args.subsets)):
+            return _run(args, config)
+    finally:
+        if handler is not None:
+            _disable_timings(handler)
 
 
 if __name__ == "__main__":

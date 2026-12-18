@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import logging
 import math
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import fields, replace
+from types import MappingProxyType
 from typing import NamedTuple
 
 import cv2
@@ -17,7 +21,22 @@ from mosaic_inset_mapper._matching import (
 )
 from mosaic_inset_mapper._result import Candidate, Result, Status
 from mosaic_inset_mapper._scoring import decide, group_fits, score
+from mosaic_inset_mapper._timing import timed
 from mosaic_inset_mapper.config import LocateConfig
+
+logger = logging.getLogger(__name__)
+_tags: ContextVar[Mapping[str, object]] = ContextVar(
+    "_tags", default=MappingProxyType({})
+)
+
+
+@contextmanager
+def _tagged(**fields: object) -> Iterator[None]:
+    token = _tags.set({**_tags.get(), **fields})
+    try:
+        yield
+    finally:
+        _tags.reset(token)
 
 
 def _check_image(name: str, image: np.ndarray) -> None:
@@ -121,10 +140,13 @@ def locate_many(
     return _locate_each(subsets, mosaic, config, coarse_to_fine, fallback)
 
 
-def _prepare(mosaic: np.ndarray, config: LocateConfig) -> PreparedMosaic:
-    return prepare_mosaic(
-        mosaic, config.preprocess, config.detection, config.matching, config.seed
-    )
+def _prepare(
+    image: np.ndarray, config: LocateConfig, **fields: object
+) -> PreparedMosaic:
+    with timed(logger, "prepare_mosaic", **fields):
+        return prepare_mosaic(
+            image, config.preprocess, config.detection, config.matching, config.seed
+        )
 
 
 def _locate_each(
@@ -136,19 +158,35 @@ def _locate_each(
 ) -> Iterator[Result]:
     full = None
     coarse = None
-    for subset in subsets:
-        _check_image("subset", subset)
-        result = None
-        if coarse_to_fine:
-            if coarse is None:
-                coarse = _prepare_coarse(mosaic, config)
-            result = _locate_coarse_to_fine(subset, mosaic, coarse, config)
-            if result is None and not fallback:
-                result = _to_result("not_found", [])
-        if result is None:
-            if full is None:
-                full = _prepare(mosaic, config)
-            result = _locate_prepared(subset, mosaic, full, config)
+    for index, subset in enumerate(subsets):
+        with timed(logger, "locate_subset", subset=index):
+            _check_image("subset", subset)
+            result = None
+            if coarse_to_fine:
+                with timed(logger, "pass1", subset=index):
+                    if coarse is None:
+                        coarse = _prepare_coarse(mosaic, config)
+                    with _tagged(subset=index, **{"pass": 1}):
+                        first = _locate_prepared(
+                            subset, coarse.image, coarse.prepared, coarse.config
+                        )
+                if first.status == "matched":
+                    result = _locate_coarse_to_fine(
+                        subset, mosaic, coarse, first, config, index
+                    )
+                if result is None and not fallback:
+                    result = _to_result("not_found", [])
+            if result is None:
+                stage = (
+                    timed(logger, "fallback", subset=index)
+                    if coarse_to_fine
+                    else nullcontext()
+                )
+                with stage:
+                    if full is None:
+                        full = _prepare(mosaic, config, mosaic="full")
+                    with _tagged(subset=index):
+                        result = _locate_prepared(subset, mosaic, full, config)
         yield result
         del subset  # not kept while the next one is loaded
 
@@ -169,15 +207,18 @@ def _prepare_coarse(mosaic: np.ndarray, config: LocateConfig) -> _Coarse:
     matching = replace(config.matching, scale_range=(low * shrink, high * shrink))
     coarse_config = replace(config, matching=matching)
     factors = (size[0] / width, size[1] / height)
-    return _Coarse(image, _prepare(image, coarse_config), coarse_config, factors)
+    prepared = _prepare(image, coarse_config, mosaic="coarse")
+    return _Coarse(image, prepared, coarse_config, factors)
 
 
 def _locate_coarse_to_fine(
-    subset: np.ndarray, mosaic: np.ndarray, coarse: _Coarse, config: LocateConfig
+    subset: np.ndarray,
+    mosaic: np.ndarray,
+    coarse: _Coarse,
+    first: Result,
+    config: LocateConfig,
+    index: int,
 ) -> Result | None:
-    first = _locate_prepared(subset, coarse.image, coarse.prepared, coarse.config)
-    if first.status != "matched":
-        return None
     fx, fy = coarse.factors
     corners = (first.corners + 0.5) / (fx, fy) - 0.5
     margin = config.coarse.crop_margin * (corners.max(0) - corners.min(0)).max()
@@ -197,7 +238,9 @@ def _locate_coarse_to_fine(
     crop = np.ascontiguousarray(mosaic[y0:y1, x0:x1])
     matching = replace(config.matching, scale_range=scale_range)
     crop_config = replace(config, matching=matching)
-    second = _locate_prepared(subset, crop, _prepare(crop, crop_config), crop_config)
+    with timed(logger, "pass2", subset=index), _tagged(subset=index, **{"pass": 2}):
+        prepared = _prepare(crop, crop_config, mosaic="crop", **_tags.get())
+        second = _locate_prepared(subset, crop, prepared, crop_config)
     if second.status != "matched":
         return None
     shift = np.array([x0, y0], float)
@@ -222,14 +265,31 @@ def _locate_prepared(
     prepared: PreparedMosaic,
     config: LocateConfig,
 ) -> Result:
-    source, target = match_subset(
-        subset, prepared, config.preprocess, config.detection, config.matching
-    )
-    candidates = group_fits(
-        fit_candidates(source, target, config.matching, config.fitting, config.seed),
-        subset.shape,
-        config.grouping,
-    )
+    tags = _tags.get()
+    with timed(logger, "match", **tags):
+        source, target = match_subset(
+            subset, prepared, config.preprocess, config.detection, config.matching
+        )
+    with timed(logger, "fit", **tags):
+        candidates = group_fits(
+            fit_candidates(
+                source, target, config.matching, config.fitting, config.seed
+            ),
+            subset.shape,
+            config.grouping,
+        )
+    with timed(logger, "score", **tags):
+        _score_candidates(candidates, subset, mosaic, config)
+    with timed(logger, "decide", **tags):
+        return _to_result(decide(candidates, config.decision), candidates)
+
+
+def _score_candidates(
+    candidates: list[FitGroup],
+    subset: np.ndarray,
+    mosaic: np.ndarray,
+    config: LocateConfig,
+) -> None:
     for candidate in candidates:
         score(
             candidate,
@@ -257,4 +317,3 @@ def _locate_prepared(
         ]
         rival = max([*rivals, config.fitting.min_matches - 1])
         candidate.scores["margin"] = candidate.scores["features"] / rival
-    return _to_result(decide(candidates, config.decision), candidates)
