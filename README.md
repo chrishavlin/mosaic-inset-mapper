@@ -1,8 +1,12 @@
 # mosaic-inset-mapper
 
-Find where a subset image sits inside a larger mosaic of the same modality. The
-subset can be rotated and at a different scale, and the mosaic can have seams,
-uneven tile brightness and small tile misalignments.
+An image registration utility that finds where a subset image sits inside a
+larger mosaic of the same modality. The subset can be rotated and at a
+different scale, and the mosaic can have seams, uneven tile brightness and
+small tile misalignments. `mosaic-inset-mapper` relies on standard image
+processing techniques and has so far only been tested on scanning electron
+microscope (SEM) backscattered electron (BSE) images of thin sections and
+subsets taken from them.
 
 **This is alpha software: the API and the output format may still change.**
 
