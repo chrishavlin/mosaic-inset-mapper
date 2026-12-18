@@ -107,6 +107,23 @@ The settings are in the `coarse` table of the
 - `coarse.scale_tolerance` (1.25): the second pass searches scales within this
   factor of the first pass's scale.
 
+### Timings
+
+The package logs the wall-clock time of each stage at `INFO` to the
+`mosaic_inset_mapper` logger. Turn it on with:
+
+```python
+import logging
+
+logging.basicConfig(level=logging.INFO)
+```
+
+The stages are `prepare_mosaic` (with `mosaic=full`, `coarse` or `crop`),
+`match`, `fit`, `score`, `decide`, `pass1`, `pass2`, `fallback` and
+`locate_subset`. Per-subset lines carry `subset=<index>`, and the stages of a
+two-pass search also `pass=1` or `pass=2`. Each record also has `stage` and
+`seconds` attributes. Timings are not stored in the result.
+
 ### The result
 
 - `status`: `matched`, `review` (plausible, check it by eye) or `not_found`.
@@ -233,6 +250,27 @@ existing one from the output folder.
 `--coarse-to-fine` uses the faster two-pass search described under Python. If it
 fails, the full-resolution search runs; add `--no-fallback` to get `not_found`
 instead. `--no-fallback` alone is a usage error.
+
+`-v`/`--verbose` prints the time of each stage to stderr, one line per stage and
+subset; stdout does not change. The numbers below are made up:
+
+```shell
+mosaic-inset-mapper SUBSET MOSAIC --out-dir out/sample -v
+```
+
+```text
+timing stage=load seconds=0.412 path=mosaic.tif role=mosaic
+timing stage=load seconds=0.031 path=subset.tif role=subset
+timing stage=prepare_mosaic seconds=9.870 mosaic=full
+timing stage=match seconds=0.640 subset=0
+timing stage=fit seconds=0.120 subset=0
+timing stage=score seconds=0.350 subset=0
+timing stage=decide seconds=0.002 subset=0
+timing stage=locate_subset seconds=10.990 subset=0
+timing stage=write seconds=0.050 path=subset.tif
+timing stage=overlay seconds=0.180
+timing stage=run seconds=11.700 subsets=1
+```
 
 To narrow the scale range:
 
