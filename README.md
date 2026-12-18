@@ -269,11 +269,15 @@ for checking the match by eye.
 
 ### `result.json`
 
-The values of `result.to_dict()`, plus `inputs` and `config`. Abridged from the
+The file starts with `schema_version`, followed by the values of
+`result.to_dict()`, then `inputs` and `config`. The format is described by
+`result.schema.json` in the package, which `mosaic_inset_mapper.result_schema()`
+returns as a dict. A file with no `schema_version` comes from 0.1.0. Abridged from the
 [full file](https://github.com/chrishavlin/mosaic-inset-mapper/blob/main/docs/example/output/result.json):
 
 ```json
 {
+  "schema_version": 1,
   "status": "matched",
   "corners": [[697.16, 498.56], [1019.92, 643.49], [903.98, 901.7], [581.21, 756.77]],
   "rotation_deg": 24.181,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from importlib import resources
 from pathlib import Path
 
 import cv2
@@ -9,6 +10,14 @@ import numpy as np
 from mosaic_inset_mapper._drawing import draw_check
 from mosaic_inset_mapper._result import Result
 from mosaic_inset_mapper.config import LocateConfig
+
+SCHEMA_VERSION = 1
+
+
+def result_schema() -> dict[str, object]:
+    """The JSON Schema (draft 2020-12) of `result.json`, parsed."""
+    path = resources.files("mosaic_inset_mapper").joinpath("result.schema.json")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def to_gray8(
@@ -66,7 +75,12 @@ def write_result(
     config: LocateConfig,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    report = {**result.to_dict(), "inputs": inputs, "config": config.to_dict()}
+    report = {
+        "schema_version": SCHEMA_VERSION,
+        **result.to_dict(),
+        "inputs": inputs,
+        "config": config.to_dict(),
+    }
     (out_dir / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     check = out_dir / "check.png"
     if result.status != "not_found" or result.other_candidates:
