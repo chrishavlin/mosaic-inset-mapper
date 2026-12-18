@@ -27,7 +27,11 @@ Repository = "https://github.com/chrishavlin/mosaic-inset-mapper"
 mosaic-inset-mapper = "mosaic_inset_mapper._cli:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = [
+    "jsonschema>=4.26.0",
+    "pytest",
+    "ruff",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

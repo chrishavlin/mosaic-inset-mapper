@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mosaic-inset-mapper result.json",
+  "description": "The report written by mosaic-inset-mapper for one subset. Coordinates are (x, y) with integer values at pixel centers, so an image's outer corner is at (-0.5, -0.5). A file with no schema_version comes from 0.1.0.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "status",
+    "corners",
+    "rotation_deg",
+    "scale",
+    "transform",
+    "scores",
+    "tile_shifts",
+    "other_candidates",
+    "inputs",
+    "config"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "Version of this format.",
+      "const": 1
+    },
+    "status": {
+      "description": "Whether the subset was located with confidence (matched), needs a look (review), or was not found.",
+      "enum": ["matched", "review", "not_found"]
+    },
+    "corners": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/corners"}]},
+    "rotation_deg": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/rotation_deg"}]},
+    "scale": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/scale"}]},
+    "transform": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/transform"}]},
+    "scores": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/scores"}]},
+    "tile_shifts": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/tile_shifts"}]},
+    "other_candidates": {
+      "description": "Other possible locations, best first. When status is not_found this holds every candidate, so the best rejected one comes first.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/candidate"}
+    },
+    "inputs": {
+      "description": "The input images.",
+      "type": "object",
+      "required": ["subset", "mosaic"],
+      "properties": {
+        "subset": {
+          "description": "Absolute path of the subset image.",
+          "type": "string"
+        },
+        "mosaic": {
+          "description": "Absolute path of the mosaic image.",
+          "type": "string"
+        }
+      }
+    },
+    "config": {
+      "description": "The settings of the run. Not described here because it changes whenever a setting is added; LocateConfig.from_dict checks it.",
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false,
+  "if": {
+    "properties": {"status": {"const": "not_found"}},
+    "required": ["status"]
+  },
+  "then": {
+    "properties": {
+      "corners": {"type": "null"},
+      "rotation_deg": {"type": "null"},
+      "scale": {"type": "null"},
+      "transform": {"type": "null"},
+      "scores": {"type": "null"},
+      "tile_shifts": {"type": "null"}
+    }
+  },
+  "else": {
+    "properties": {
+      "corners": {"not": {"type": "null"}},
+      "rotation_deg": {"not": {"type": "null"}},
+      "scale": {"not": {"type": "null"}},
+      "transform": {"not": {"type": "null"}},
+      "scores": {"not": {"type": "null"}},
+      "tile_shifts": {"not": {"type": "null"}}
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "array",
+      "prefixItems": [{"type": "number"}, {"type": "number"}],
+      "items": false,
+      "minItems": 2
+    },
+    "corners": {
+      "description": "The subset's top-left, top-right, bottom-right and bottom-left corners in mosaic pixels, as (x, y) with integer values at pixel centers, so the subset's outer corner is at (-0.5, -0.5).",
+      "type": "array",
+      "items": {"$ref": "#/$defs/point"},
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "transform": {
+      "description": "The 2x3 affine transform from subset pixels to mosaic pixels.",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {"type": "number"},
+        "minItems": 3,
+        "maxItems": 3
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "scale": {
+      "description": "Mosaic pixels per subset pixel.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "rotation_deg": {
+      "description": "Rotation in degrees, clockwise on screen.",
+      "type": "number",
+      "exclusiveMinimum": -180,
+      "maximum": 180
+    },
+    "scores": {
+      "description": "Scores that feed the decision thresholds. Other score names may appear in other versions.",
+      "type": "object",
+      "required": ["features", "spread", "blocks", "margin"],
+      "additionalProperties": {"type": "number"}
+    },
+    "tile_shifts": {
+      "description": "Shifts, as (x, y) in mosaic pixels, of the other fits in the group.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/point"}
+    },
+    "candidate": {
+      "description": "One possible location of the subset in the mosaic. Same fields as the top level, none null, and no status.",
+      "type": "object",
+      "required": [
+        "corners",
+        "rotation_deg",
+        "scale",
+        "transform",
+        "scores",
+        "tile_shifts"
+      ],
+      "properties": {
+        "corners": {"$ref": "#/$defs/corners"},
+        "rotation_deg": {"$ref": "#/$defs/rotation_deg"},
+        "scale": {"$ref": "#/$defs/scale"},
+        "transform": {"$ref": "#/$defs/transform"},
+        "scores": {"$ref": "#/$defs/scores"},
+        "tile_shifts": {"$ref": "#/$defs/tile_shifts"}
+      },
+      "additionalProperties": false
+    }
+  }
+}
